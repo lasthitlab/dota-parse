@@ -102,6 +102,15 @@ more records at the file's end that are no tree entity.
 
 | builds | archive sha256 | directory |
 |---|---|---|
-| 6987-6993, 6995-6997 | `7fc24ff13fcbe6840e5b9d76beb23f681368ecd2aa8b32a1e31e3cda959bd304` | `maps/7fc24ff13fcbe684/` |
+| 6980-6993, 6995-6997 | `7fc24ff13fcbe6840e5b9d76beb23f681368ecd2aa8b32a1e31e3cda959bd304` | `maps/7fc24ff13fcbe684/` |
+
+The archive was read from builds 6987 and 6997 (the same sha256). Builds 6980-6986 were not available as archives; their
+replays show the same map. Checked on one replay of build 6984 and three of 6986 against three of 6992:
+
+| check | 6984 / 6986 replays | 6992 replays |
+|---|---|---|
+| standing tree bits at the first tree-state line, of bits 0-2393 (this map has 2394 trees; the older map 2475) | 2393 / 2355-2392 (no bit 2394-2474 set) | 2393-2394 |
+| cut trees within 400 units of a hero at the cut, at this map's tree cells / at the older map's | 82 % / 5 %; 38-55 % / 4-8 % | 28-95 % / 0-3 % |
+| unit heights (vision lines' z) within 8 units of this map's ground grid / of the older map's (mid box) | 97 % / 74 %; 93-97 % / 72-78 % | 91-97 % / 70-74 % |
 
 To add a map, extract it, pack and compress its files into `maps/<id>/`, and add its builds to `MAPS`.

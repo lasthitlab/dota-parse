@@ -106,7 +106,7 @@ parser and the build pick them by the game build (`dotaparse.maps`), as the KV s
 
 | builds | map data |
 |---|---|
-| 6987-6993, 6995-6997 (one `dota.vpk`, sha256 `7fc24ff1...`) | `maps/7fc24ff13fcbe684/` |
+| 6980-6993, 6995-6997 (the 7.42 map, `dota.vpk` sha256 `7fc24ff1...`) | `maps/7fc24ff13fcbe684/` |
 
 | input | used by | override |
 |---|---|---|

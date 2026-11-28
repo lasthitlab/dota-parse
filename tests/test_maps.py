@@ -10,8 +10,8 @@ from dotaparse import maps, obs
 
 def test_map_by_build(monkeypatch):
     monkeypatch.delenv("DOTAPARSE_FOW", raising=False); monkeypatch.delenv("DOTAPARSE_GROUND", raising=False)
-    assert {maps.map_id(b) for b in (6987, 6992, 6993, 6995, 6997)} == {"7fc24ff13fcbe684"}
-    for b in (6957, 6986, 6994, 6998):
+    assert {maps.map_id(b) for b in (6980, 6984, 6986, 6987, 6992, 6993, 6995, 6997)} == {"7fc24ff13fcbe684"}
+    for b in (6957, 6979, 6994, 6998):
         with pytest.raises(ValueError):
             maps.map_id(b)
     assert maps.fow_file(6992).endswith("maps/7fc24ff13fcbe684/fow.bin.gz")

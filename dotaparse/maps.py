@@ -10,8 +10,11 @@ import os
 from pathlib import Path
 
 DIR = Path(__file__).resolve().parents[1] / "maps"
-# (archive id, first build, last build): builds 6987-6993 and 6995-6997 ship the same dota.vpk (equal sha256)
-MAPS = (("7fc24ff13fcbe684", 6987, 6993), ("7fc24ff13fcbe684", 6995, 6997))
+# (archive id, first build, last build), the ranges of the KV sets (vocab.KVS). Builds 6987 and 6997 ship the same
+# dota.vpk (equal sha256). 6980-6986 have no archive at hand: their replays (6984, 6986) show the same map, the same
+# 2394 tree bits, cut trees beside the heroes at this map's tree cells and unit heights on this map's ground grid
+# (docs/map-extract.md)
+MAPS = (("7fc24ff13fcbe684", 6980, 6993), ("7fc24ff13fcbe684", 6995, 6997))
 FOW, GROUND = "fow.bin.gz", "ground.json.gz"
 
 

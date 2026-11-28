@@ -6,7 +6,7 @@ repository ships them for the maps of the supported builds:
 
 | builds | directory | files |
 |---|---|---|
-| 6987-6993, 6995-6997 (one `dota.vpk`, sha256 `7fc24ff13fcbe684...`) | `maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
+| 6980-6993, 6995-6997 (the 7.42 map: one `dota.vpk` for 6987 and 6997, sha256 `7fc24ff13fcbe684...`; 6980-6986 by replay evidence, [map-extract.md](map-extract.md#7-the-shipped-map-data)) | `maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
 
 `dotaparse.maps` picks the directory by the game build, the way `dotaparse.vocab.kv_set` picks a KV set: the parser
 by the build in each replay's header (`scripts/parse.py`; `dotaparse.parse.Parser(build=...)`), the build by each
