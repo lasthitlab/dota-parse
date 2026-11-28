@@ -832,12 +832,18 @@ class Demo:
         fb = wx * self.lane.left[0] + wy * self.lane.left[1]
         return max(-100, min(100, int(round(100 * fa)))), max(-100, min(100, int(round(100 * fb))))
 
+    def hero_clicks(self, ev_orders: list[dict]) -> list[tuple[dict, int]]:
+        """Every order that commands our hero, in file order, with its within-tick index (orders() must have run on
+        the same ev_orders). The index of an order in this list is the "cid" orders() gives it."""
+        return list(zip(self._mine, self._mine_seq))
+
     def orders(self, start: float, seconds: float, ev_orders: list[dict], align: bool = False) -> list[dict[str, Any]]:
         """Our hero's orders in the window, in the label form stepdata.step_rows reads.
 
         Each order is a dict: dt (from the window's start), order (ORDER's name), t_click, ty, ab, otgt, and when known
         pos (lane frame) and wpos (world), target "h" (an attack on their hero) or target_ent (another target's
-        entity), raze (a cast's raze index when it could be cast, else -1).
+        entity), raze (a cast's raze index when it could be cast, else -1), cid (its index in hero_clicks()), seq (its
+        index among its player's orders of the same tick) and nu (the other units the order commands).
 
         Args:
             start: the window's start (frame time, s).
@@ -856,6 +862,11 @@ class Demo:
             self._mine_key = key
             self._mine = [o for o in ev_orders if self.sf in o["units"]]
             self._mine_t = [o["t"] for o in self._mine]
+            seq, tick = {}, {}  # an order's index among its player's orders of the same tick, in file order
+            for o in ev_orders:
+                k = (o.get("pl"), o["t"]); seq[id(o)] = tick.get(k, 0); tick[k] = seq[id(o)] + 1
+            self._mine_seq = [seq[id(o)] for o in self._mine]
+            self._mine_cid = {id(o): i for i, o in enumerate(self._mine)}
             self._mine_sorted = all(a <= b for a, b in zip(self._mine_t, self._mine_t[1:]))
         mine = self._mine
         if self._mine_sorted:  # the window's orders by bisection, not a scan of every order of the match
@@ -873,6 +884,8 @@ class Demo:
                 dt = round(s * STEP, 3)
             x = {"dt": dt, "order": ORDER.get(o["type"], str(o["type"])), "t_click": o["t"],
                  "ty": o["type"], "ab": o.get("ab", -1), "otgt": o.get("tgt", 0)}  # for dotaparse.build's casts (step_rows ignores them)
+            cid = self._mine_cid[id(o)]  # the click's identity and source fields, carried to the label tables
+            x.update(cid=cid, seq=min(255, self._mine_seq[cid]), nu=min(255, len(o["units"]) - 1))
             pos = o["pos"]
             if not pos and o["type"] == 2 and o.get("tgt") is not None:  # move to a unit: its position at the label's frame
                 f = self.frames[self.frame_index(start + dt)]

@@ -36,6 +36,12 @@ from dotaparse.consts import NRAZE, RAZE_CD
 STEP = 0.1  # s between steps
 KIND = {"m": 2, "r": 3, "s": 4}
 TYPE = {"move": 1, "move_to": 1, "attack_move": 1, "attack": 2, "hold": 3, "cast": 4, "cast_pos": 4, "cast_target": 4, "stop": 5}
+# What became of a hero click (clicks.parquet fate): its step's label, replaced by a later click in the same step, a
+# repeat of the hero's previous attack (dropped), a wind-up repeat of a cast (dropped), dropped by the label cleaning's
+# rep rule, an order type with no label, a move without a destination, at or past the episode's end, before the
+# episode's start (the pre-horn part), or before the replay's first frame of the window.
+FATE = {"label": 0, "overwritten": 1, "attack_rep": 2, "windup": 3, "clean_rep": 4, "no_type": 5, "no_pos": 6,
+        "outside": 7, "pre_window": 8, "no_frame": 9}
 UNIT_COLS = ("ep", "step", "ent", "kind", "side", "x", "y", "z", "hp", "health", "tgt", "seen", "fx", "fy")
 NGROUND = 32  # the ground around our hero: 16 directions x (200, 400)
 GROUND_COLS = ("ep", "step") + tuple(f"g{i}" for i in range(NGROUND))
@@ -68,7 +74,8 @@ def i16(v: float) -> int:
 VIEW = 1600  # the bot's view: lane creeps within this distance of our hero, of those the units our team's vision shows
 
 
-def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_steps: int, mask: bool = False) -> Iterator[tuple]:
+def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_steps: int, mask: bool = False,
+              src: bool = False, fate: dict | None = None) -> Iterator[tuple]:
     """The steps.parquet rows of one episode: the cleaned orders at their steps.
 
     An order goes to step round(dt / STEP); of several in one step the latest is the label and n counts them. Orders at
@@ -83,20 +90,31 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
         n_steps: the episode's steps.
         mask: add a last column lm, the label order's "lm" (dotaparse.clean_labels: 1 means no type, cell or target
             loss).
+        src: add the label order's source columns (rk, tc, nu, seq) after lm (build sets them on every order).
+        fate: when given, filled with cid -> FATE code for every order carrying a "cid" (label, overwritten,
+            outside, no_type, no_pos).
 
     Yields:
-        (ep, step, type, tgt, px, py, n) tuples in step order, plus (lm,) when mask is set.
+        (ep, step, type, tgt, px, py, n) tuples in step order, plus (lm,) when mask is set, plus (rk, tc, nu, seq)
+        when src is set.
     """
     frames = trace["frames"]
     at = lambda step: frames[min(len(frames) - 1, step)]
     taken: dict[int, tuple] = {}
     per_step: dict[int, int] = {}
+    won: dict[int, Any] = {}  # step -> the cid of its label order
+    f_ = fate if fate is not None else {}
     for o in sorted(({**o, "n": 1} for o in orders), key=lambda o: o["dt"]):
+        cid = o.get("cid")
         step = int(round(o["dt"] / STEP))
         if step >= n_steps:
+            if cid is not None:
+                f_[cid] = FATE["outside"]
             continue
         ty = TYPE.get(o["order"])
         if ty is None:
+            if cid is not None:
+                f_[cid] = FATE["no_type"]
             continue
         tgt, px, py = -1, 0, 0
         if ty == 2:
@@ -110,15 +128,24 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
                 tgt = next((i16(c["ent"]) for c in f["creeps"] if str(c.get("ref")) == ref), -1)
         if ty == 1:
             if not o.get("pos"):
+                if cid is not None:
+                    f_[cid] = FATE["no_pos"]
                 continue
             px, py = i16(o["pos"][0]), i16(o["pos"][1])
         if ty == 4:
             tgt = int(o.get("raze", -1))
         per_step[step] = per_step.get(step, 0) + 1
-        taken[step] = (ty, tgt, px, py, per_step[step], int(o.get("lm", 0)))  # sorted by time: a step's later order replaces its earlier
+        prev = won.get(step)
+        if prev is not None:
+            f_[prev] = FATE["overwritten"]
+        won[step] = cid
+        if cid is not None:
+            f_[cid] = FATE["label"]
+        taken[step] = (ty, tgt, px, py, per_step[step], int(o.get("lm", 0)),  # sorted by time: a step's later order replaces its earlier
+                       (o.get("rk", 0), o.get("tc", 0), o.get("nu", 0), o.get("seq", 0)))
     for step in sorted(taken):
-        ty, tgt, px, py, n, lm = taken[step]
-        yield (ep, step, ty, tgt, px, py, min(255, n)) + ((lm,) if mask else ())
+        ty, tgt, px, py, n, lm, sc = taken[step]
+        yield (ep, step, ty, tgt, px, py, min(255, n)) + ((lm,) if mask else ()) + (sc if src else ())
 
 
 def read(out: Path) -> dict[str, Any]:

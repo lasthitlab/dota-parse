@@ -113,6 +113,24 @@ One row per labelled step. A step with no row is a no-op.
 | `n` | uint8 | The orders in the step |
 | `wpx wpy` | int16 | **V6.** The click's world point |
 | `lm` | uint8 | Label mask (the `mask` rule): 1 means no type, cell or target loss |
+| `rk` | uint8 | **V6.** The label's source: the raw order type (1-40) of the click it came from, or a code below for a label that is not the click as given |
+| `tc` | uint8 | **V6.** The click's time after the step's time, ms (0-255). Steps are aligned to the last frame before the click, so this is about 33-133 |
+| `nu` | uint8 | **V6.** The other units the same order commands (Invoker's forge spirits, illusions, summons) |
+| `seq` | uint8 | **V6.** The order's index among its player's orders of the same tick, in file order (same-tick orders share `t`) |
+
+`rk` codes for rewritten and synthetic labels (`build.RK`):
+
+| rk | label |
+|---|---|
+| 64 | an attack inserted at the swing an attack-move click led to (`amove`) |
+| 65 | an attack inserted at a swing no click asked for (`implicit`) |
+| 66 | a stop click stored as hold (`stophold`) |
+| 67 | an attack-move click stored as a move (`amove`) |
+| 68 | a move to a unit (type 2) stored as a move to the unit's position |
+| 69 | a rune pickup (type 15) at a power spot stored as an attack on the spot's row |
+| 70 | an attack click (type 4) on a live rune entity, kept as clicked; its target is the rune's entity, which has no unit row |
+
+A pickup at a bounty spot has no label (there is no bounty spot row); it is in `clicks.parquet` (type 15, `fate` 5).
 
 - **Several orders in one step.** The latest one is the label, because it is what stands after the step.
 - **Dropped orders.** Orders of another type are dropped, and so are moves without a destination.
@@ -172,11 +190,14 @@ wind-up) gives no row and no step label.
 | `slot` | int16 | Ability slot (-1 for an item) |
 | `ab` | int16 | Ability id (0 for an item or unknown) |
 | `item` | int16 | 1 for an item cast |
-| `tgt` | int16 | The unit target, ent code (-9 none) |
+| `tgt` | int16 | The unit target, ent code (-9 none). **V6:** a tree cast (type 7) stores the tree as clicked: its id, or 2475 + the entity index of a temporary tree |
 | `px py` | int16 | The point, lane frame (0 0 none) |
 | `beh` | int16 | The ability's behaviour bits: 1 no target, 2 unit target, 4 point, 8 AoE, 16 channelled, 32 toggle, 64 autocast, 128 passive, 256 vector targeting, 512 immediate, 1024 directional |
 | `iid` | int16 | For an item cast, the item id (dotabc's item ids; 0 unknown) |
 | `wpx wpy` | int16 | **V6.** The point, world axes |
+| `tc seq nu` | uint8 | **V6.** As in steps.parquet, for this click (so a cast's order against a move in the same step is known) |
+| `temp` | uint8 | **V6.** 1 for a cast on a temporary tree |
+| `tpx tpy` | float32 | **V6.** For a temporary tree, the world point of the hero's latest cast-at-position click 0.1-1.5 s before (the planting click); else NaN. A static tree's position is not stored |
 
 `slot` and `ab` identify the ability through the order's `ab` (the ability's entity index), joined to the abilities
 sidecar's `ai`.
@@ -252,6 +273,43 @@ Our last hit is `who == 1 and deny == 0`; our deny is `who == 1 and deny == 1`.
 
 Our vector-targeted casts with their second point: see [vector-casts.md](vector-casts.md).
 
+### clicks.parquet (V6)
+
+Every click that commands our hero, from the episode's first frame to its end, before any filter, with what became of
+it. For analysis; the conversion copies it but no stream reads it.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | int16 | floor((t) / 0.1) (not the label's aligned step) |
+| `t` | float32 | The click's time from the episode's start (s) |
+| `tc` | uint8 | ms after `step`'s time |
+| `seq` | uint8 | Index among its player's orders of the same tick |
+| `ty` | uint8 | Raw order type (all types: casts, toggles, autocast 20, trees 7, items, purchases, ...) |
+| `ab` | int32 | The order's ability entity (-1 none) |
+| `tgt` | int32 | The order's target entity or tree id (0 none) |
+| `wpx wpy` | float32 | The order's world point (NaN none) |
+| `q` | uint8 | 1 for a queued order (shift) |
+| `nu` | uint8 | The other units the order commands |
+| `fate` | uint8 | What became of it (below) |
+| `units` | list<int32> | Those other units' entities |
+
+| fate | meaning |
+|---|---|
+| 0 | its step's label |
+| 1 | overwritten by a later click in the same step |
+| 2 | a repeat of the hero's previous attack on the same target (dropped) |
+| 3 | a cast click while the ability was already in its wind-up (dropped) |
+| 4 | dropped by the label cleaning's `rep` rule |
+| 5 | an order type with no step label (casts still have their casts.parquet row) |
+| 6 | a move without a destination |
+| 7 | at or past the episode's last step |
+| 8 | before the episode's start |
+| 9 | in the window but before its first frame (no step to put it on) |
+
+Inserted attacks (`rk` 64, 65) are not clicks and have no row. The episode starts at the parse's first frame, before
+the horn, so the hero's pre-horn clicks are in the table (for example Invoker's first orb clicks).
+
 ## 7. episodes.json, flags, skipped_games.json, vocab.json
 
 ### episodes.json
@@ -302,6 +360,9 @@ which module writes what.
 | `meta.json` | `convert`, `traj.input_meta`, `whole.whole_meta`, `convert.episode_meta` | Settings, stream shapes, counts, `dirs`, `ep_meta` |
 | `items.parquet`, `item_labels.parquet`, `kills.parquet`, `vecs.parquet` | `traj.finish` | The built tables, concatenated when every directory has them, `ep` renumbered |
 | `attacks.parquet` | `attacks merge` | Who attacks whom ([attacks.md](attacks.md)) |
+| `clicks.parquet` | `traj.finish` | The built clicks tables, concatenated |
+| `label_src.parquet` | `traj.finish` | steps.parquet's `ep step rk tc nu seq` |
+| `cast_src.parquet` | `traj.finish` | casts.parquet's `ep step dt ty tgt tc seq nu temp tpx tpy` |
 | `dirs.txt` | `convert shard` | The source directories, relative to the extraction root |
 | `done` | `convert` | `ok`: a finished conversion |
 | `empty` | `convert shard` | Marks a shard with no games |

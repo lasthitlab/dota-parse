@@ -639,7 +639,8 @@ def merge(out, shards):
     # traj.finish's part: the sidecar tables concatenated, their ep renumbered (as finish concatenates the directories'
     # tables), then meta's dirs
     gf = np.concatenate(fi)
-    for nm in ("items", "item_labels", "kills", "vecs", "attacks"):
+    from dotaparse.traj import SIDECARS
+    for nm in SIDECARS:
         has = [(s / f"{nm}.parquet").exists() for s in shards]
         if any(has) and not all(has) and nm in ("kills", "vecs", "attacks"):  # (a label table on some shards: no silent drop)
             raise ValueError(f"merge: {nm}.parquet in {sum(has)} of {len(shards)} shards (first without: {shards[has.index(False)]})")

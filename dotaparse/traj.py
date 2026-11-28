@@ -69,6 +69,10 @@ _POOLS = {}  # (unused in this package)
 STEP_COUNTS = False  # no per-step count arrays beyond small_*.npz's NATS / NMPS / NATHS; recorded in meta.json input
 # (dotabc requires False)
 DIR_TABLES = ("units", "steps", "ground", "mods", "abil", "casts")
+# the conversion's sidecar parquets (finish), and the two that are column subsets of a built table
+SIDECARS = ("items", "item_labels", "kills", "vecs", "attacks", "clicks", "label_src", "cast_src")
+SRC_COLS = {"label_src": ("steps", ("ep", "step", "rk", "tc", "nu", "seq")),
+            "cast_src": ("casts", ("ep", "step", "dt", "ty", "tgt", "tc", "seq", "nu", "temp", "tpx", "tpy"))}
 
 
 def read_dir(d: str | Path) -> dict:
@@ -172,6 +176,13 @@ def finish(out: str | Path, dirs) -> None:
       kills.parquet                       lane-creep deaths (dotaparse.build)
       vecs.parquet                        vector-targeted casts (dotaparse.build)
       attacks.parquet                     who attacks whom (dotaparse.attacks)
+      clicks.parquet                      every hero click and its fate (dotaparse.build)
+      label_src.parquet                   steps.parquet's ep, step and label source columns (rk, tc, nu, seq)
+      cast_src.parquet                    casts.parquet's ep, step, dt, ty, tgt and source columns (tc, seq, nu,
+                                          temp, tpx, tpy)
+
+    The last two are column subsets of the built tables, written only when the built tables have the columns. None of
+    the three feeds the encoded streams.
 
     Args:
         out: the conversion directory (its fi.npy and meta.json written).
@@ -179,11 +190,13 @@ def finish(out: str | Path, dirs) -> None:
     """
     import pyarrow as pa, pyarrow.compute as pc, pyarrow.parquet as pq
     out = Path(out); fi = np.load(out / "fi.npy")
-    for nm in ("items", "item_labels", "kills", "vecs", "attacks"):
-        if all((Path(d) / f"{nm}.parquet").exists() for d in dirs):
+    for nm in SIDECARS:
+        src, keep = SRC_COLS.get(nm, (nm, None))
+        if all((Path(d) / f"{src}.parquet").exists() for d in dirs) and (
+                keep is None or all(set(keep) <= set(pq.read_schema(Path(d) / f"{src}.parquet").names) for d in dirs)):
             ts = []
             for k, d in enumerate(dirs):
-                t = pq.read_table(Path(d) / f"{nm}.parquet"); j = t.column_names.index("ep")
+                t = pq.read_table(Path(d) / f"{src}.parquet", columns=list(keep) if keep else None); j = t.column_names.index("ep")
                 ts.append(t.set_column(j, "ep", pc.add(t.column(j), pa.scalar(int((fi < k).sum()), t.schema.field(j).type))))
             pq.write_table(pa.concat_tables(ts), out / f"{nm}.parquet")
     m = json.loads((out / "meta.json").read_text()); m["dirs"] = [str(Path(d)) for d in dirs]
