@@ -216,6 +216,10 @@ The modifiers the bot API shows on each unit row at a step. Every column is int1
 | `st` | Stack count |
 
 - **Which modifiers.** The vocabulary's "own" names appear on our hero only, and an unseen unit shows none.
+- **Which instances.** The alive instances of mods_inst.parquet (the same rule, `hero_mods.Instances`: see
+  [mods_inst.parquet](#mods_instparquet), "Which instances are alive"), one row per name: at a step the names here are
+  exactly the names of that unit row's mods_inst.parquet rows. A name with several alive instances (Invoker's orbs, an
+  aura from two casters) takes `rem` and `st` from the instance updated last.
 - **Remaining duration.** The game's `duration - (game time - creation time)`. The offset between the items sidecar's
   clock and the creation times is estimated per game as the median over the additions.
 - **Fog rows.** A remembered row carries their hero's modifiers as last seen.
@@ -246,8 +250,8 @@ but no stream reads it.
   by `e` and `ix`; a removal carries no real name, so removals cannot be counted by name); a new instance in the same
   (`e`, `ix`); for Invoker's orbs, the creation of the third newer orb on the unit (the game keeps the 3 newest; some orb
   removals are missing); for a timed modifier of at most 1 s (an aura's effect, refreshed without a line), a new
-  instance of the same name from the same caster on the unit; for a timed modifier over 1 s, its duration (as
-  mods.parquet).
+  instance of the same name from the same caster on the unit; for a timed modifier over 1 s, its duration. mods.parquet
+  is built from the same instances.
 - **Age.** The creation time is in server game time; its offset to the episode's clock is mods.parquet's per-game
   estimate.
 

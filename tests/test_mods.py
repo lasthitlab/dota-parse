@@ -1,0 +1,70 @@
+"""mods.parquet's modifiers (hero_mods.Side.mods) are the alive instances of mods_inst.parquet (hero_mods.Instances)."""
+import json
+
+import pytest
+
+from dotaparse import hero_mods
+
+Q, W, E = "modifier_invoker_quas_instance", "modifier_invoker_wex_instance", "modifier_invoker_exort_instance"
+AURA, TIMED = "modifier_tower_aura_bonus", "modifier_flask_healing"
+
+
+def m(t, ix, n, a=1, d=-1.0, ct=None, ca=1, st=0, e=5):
+    return json.dumps({"k": "m", "t": t, "e": e, "a": a, "n": n, "ix": ix, "d": d, "ct": t + 100 if ct is None else ct,
+                       "st": st, "ca": ca}, separators=(",", ":"))
+
+
+@pytest.fixture
+def side(tmp_path):
+    lines = [m(0.0, 1, Q), m(1.0, 2, E), m(2.0, 3, E), m(3.0, 4, W),       # four orbs, no removal: the Quas goes at 3.0
+             m(3.0, 9, AURA, d=0.5, ca=7), m(4.0, 10, AURA, d=0.5, ca=7),  # re-added by its caster: ix 9 ends at 4.0
+             m(4.5, 11, AURA, d=0.5, ca=8),                                 # another caster's: both stay
+             m(0.0, 20, TIMED, d=2.0), m(1.0, 20, TIMED, d=2.0, ct=100.0, st=3),  # one instance updated (same ct)
+             m(0.5, 30, "modifier_fountain_aura_buff"),
+             m(1.5, 30, "modifier_dark_carnival_balloon_thinker", a=0)]  # a removal under a placeholder name, by (e, ix)
+    p = tmp_path / "g.items.jsonl"; p.write_text("\n".join(lines) + "\n")
+    return hero_mods.Side(p)
+
+
+def names(side, t):
+    return [n for n, _, _ in side.mods(5, t)]
+
+
+def test_offset_from_adds(side):
+    assert side.offset == 100.0 and side.inst.offset == side.offset
+
+
+def test_mods_are_the_alive_instances(side):
+    for t in [0.0, 0.5, 1.0, 1.6, 2.5, 3.0, 3.5, 4.0, 4.6, 5.0]:
+        assert set(names(side, t)) == {n for n, *_ in side.inst.at(5, t)}, t
+
+
+def test_orbs_keep_the_three_newest(side):
+    assert Q in names(side, 2.5) and Q not in names(side, 3.5)
+    assert [n for n, *_ in side.inst.at(5, 3.5) if n in hero_mods.ORBS] == [E, E, W]
+
+
+def test_aura_ended_by_its_casters_re_add(side):
+    assert [ix for n, ix, *_ in side.inst.at(5, 3.5) if n == AURA] == [9]
+    assert [ix for n, ix, *_ in side.inst.at(5, 4.6) if n == AURA] == [10, 11]
+    assert names(side, 4.6).count(AURA) == 1  # one row per name
+
+
+def test_values_per_name(side):
+    got = {n: (rem, st) for n, rem, st in side.mods(5, 1.5)}
+    assert got[TIMED] == (pytest.approx(0.5), 3)          # the updated segment: its stacks, the duration from ct
+    assert TIMED not in names(side, 2.5)                  # a timed instance over 1 s ends with its duration
+    assert got[Q] == (-1.0, 0)                            # permanent
+    assert "modifier_fountain_aura_buff" in names(side, 1.0) and "modifier_fountain_aura_buff" not in names(side, 1.6)
+    assert {n: rem for n, rem, _ in side.mods(5, 4.6)}[AURA] == pytest.approx(0.4)  # the instance added last (ix 11)
+    assert {n: rem for n, rem, _ in side.mods(5, 4.55)}[AURA] == pytest.approx(0.45)
+    assert {n: rem for n, rem, _ in side.mods(5, 3.6)}[AURA] == 0.0  # an aura past its 0.5 s reports 0 (ix 9)
+
+
+def test_instance_log(tmp_path):
+    p = tmp_path / "g.items.jsonl"; p.write_text("\n".join([m(0.0, 1, Q), m(1.0, 2, Q), m(2.0, 3, Q), m(3.0, 4, Q),
+                                                           m(5.0, 4, "x", a=0)]) + "\n")
+    log = []
+    inst = hero_mods.Instances(hero_mods.ItemsFile(p), names=hero_mods.ORBS, log=log)
+    assert [(ix, why) for _, ix, _, _, _, why in log] == [(1, "orb_fifo"), (4, "removal"), (2, "open"), (3, "open")]
+    assert inst.stats == {"orb_fifo": 1, "removal": 1, "open": 2}

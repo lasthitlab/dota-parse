@@ -51,7 +51,8 @@ Tables (each keyed by ep and step; "ent" is the unit column's code: -1 our hero,
                  click started the wind-up) gives no row and no step label: a repeat during the wind-up changes
                  nothing in game, as measured with the bot API and on replay casts.
   mods.parquet   the modifiers the bot API shows on each unit row at a step (hero_mods; the vocabulary's "own" names
-                 on our hero only): ep step ent mod rem st. mod is the vocabulary id (from 1), rem the remaining
+                 on our hero only): ep step ent mod rem st, one row per name of the alive instances
+                 (hero_mods.Instances, as mods_inst.parquet). mod is the vocabulary id (from 1), rem the remaining
                  duration in 0.1 s (GetModifierRemainingDuration; -1 permanent), st the stack count.
   items.parquet, item_labels.parquet  our hero's inventory and item uses (item_obs), numbered like episodes.json.
   kills.parquet  each lane creep death in the episode, from the lane file's k lines (the combat log's DEATH matched
@@ -712,8 +713,7 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             ab = Abil(abil_p)
             items_p = d / f"{g['id']}.items.jsonl"
             isrc = hero_mods.ItemsFile(items_p)  # read once, each line parsed once, shared by its four readers
-            side = hero_mods.Side(items_p, isrc)
-            side.inst = hero_mods.Instances(isrc, side.offset)  # mods_inst.parquet's instances
+            side = hero_mods.Side(items_p, isrc)  # side.inst: the alive instances of mods.parquet and mods_inst.parquet
             # the game's other readers ride on ab, keeping the yielded tuple's shape: modifiers / range, inventory,
             # orders
             ab.side, ab.isc = side, item_obs.Sidecar(items_p, isrc)
