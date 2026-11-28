@@ -9,7 +9,7 @@ Contents
 
 1. [Running it](#1-running-it)
 2. [The files it reads](#2-the-files-it-reads)
-3. [The grid and the ground surface](#3-the-grid-and-the-ground-surface)
+3. [The grid, the collision surface and the height cache](#3-the-grid-the-collision-surface-and-the-height-cache)
 4. [The blocker grid](#4-the-blocker-grid)
 5. [The tree bits](#5-the-tree-bits)
 6. [The outputs](#6-the-outputs)
@@ -38,20 +38,51 @@ VRF unpacks these from the archive and decompiles the compiled ones:
 |---|---|
 | `maps/dota/entities/default_ents.vents_c` | The entity lump: `worldspawn` (the fog grid bounds and the height step), `ent_dota_tree`, `ent_fow_blocker_node`; its `DATA` block's `m_childLumps` list |
 | `maps/dota/entities/world_layer_*.vents_c` | The child entity lumps; the `*_base` layers hold more `ent_dota_tree` entities |
-| `maps/dota/world_physics.vmdl_c` | The world's collision meshes, exported by VRF to glTF (`.glb`) with each mesh's interaction layers |
+| `maps/dota/world_physics.vmdl_c` | The world's collision meshes, exported by VRF to glTF (`.glb`) with each mesh's interaction layers: the height levels |
+| `maps/dota.vhcg` | The height cache: the ground-height grid (section 3) |
 | `maps/dota.gnv` | The GridNav: only its cell size, checked to be 64 |
 | `maps/dota.trm` | The compiled tree list: a cross-check of the tree order (section 5) |
 
-## 3. The grid and the ground surface
+## 3. The grid, the collision surface and the height cache
 
 - **Grid.** `worldspawn`'s `_dotatilegrid_fogbounds_min` and `_max` give the bounds, -9472 to 9472 on both axes. The
   cells are the GridNav's 64 units, so the grid is 296 x 296. Cell `(gx, gy)` spans `[-9472 + 64 gx, -9472 + 64 (gx +
   1))` on x, and the same on y; its centre is 32 further.
-- **Ground surface.** The ground height `z` at a point is that of the highest upward-facing triangle the vertical line
-  through the point meets, among the collision meshes of the plain world (no interaction layer) and of the npcclip /
-  playerclip layers. The water and window meshes are left out. The clip mesh decides a few interior cells (a clip
-  volume above the terrain). A point no mesh covers gets `z = 0`: on the 7.42 map 3316 of the 87616 cell centres, all
-  within 23 cells (1472 units) of the grid's edge.
+- **Collision surface** (the height levels, section 4). The surface `z` at a point is that of the highest
+  upward-facing triangle the vertical line through the point meets, among the collision meshes of the plain world (no
+  interaction layer) and of the npcclip / playerclip layers. The water and window meshes are left out. The clip mesh
+  decides a few interior cells (a clip volume above the terrain). A point no mesh covers gets `z = 0`: on the 7.42 map
+  3316 of the 87616 cell centres, all within 23 cells (1472 units) of the grid's edge.
+- **Height cache** (the ground-height grid). `maps/dota.vhcg` is a grid of ground heights over the map; `ground.json`
+  samples it (below).
+
+### The height cache file
+
+Little endian:
+
+| part | content |
+|---|---|
+| header (128 bytes) | `char[4]` `"vhcg"`; `uint32` version (1), header size (128), `nx`, `ny` (coarse cells per axis), `sub` (subgrid side, 5); `float32` cell size (128), `min_x`, `min_y` (the world position of coarse cell 0's corner); zero to the header's end |
+| coarse records | `nx * ny` records of 9 bytes, y-major (record `cy * nx + cx`): `float32` z, `float32` water z (-16384 without water), `uint8` subgrid flag |
+| subgrids | one `float32 [sub, sub]` block, y-major (`[sy][sx]`), per flagged record, in record order: the heights at the `sub x sub` points that divide the cell evenly, its corners included |
+
+The file's size is exactly `128 + 9 nx ny + 4 sub^2 f` bytes, `f` the flagged records. Both maps at hand have `nx`
+165, `ny` 938, cell 128, `min_x` -10752, `min_y` -109440.
+
+The ground height at a world point `(x, y)`:
+
+- the coarse cell `cx = floor((x - min_x) / cell)`, `cy = floor((y - min_y) / cell)`, clamped into the grid;
+- without a subgrid, its z;
+- with one, the bilinear interpolation of the subgrid at `((x - min_x) / cell - cx) * (sub - 1)` and the same on y.
+
+`ground.json` rounds that to the nearest integer. The cache holds -16384 where there is no ground: on the 7.42 map
+5542 of the grid's 87616 points, all within 27 cells of its edge.
+
+- **The two sources.** At the grid points both cover, the height cache and the collision surface (rounded) are equal at
+  88 % of the points and within 1 unit at 93 % (`meta.json` `ground_vs_surface`). Their height levels are the same on
+  every cell at least 40 cells (2560 units) from the grid's edge, on both maps at hand; they differ only within 28 cells
+  of the edge, where the map has no ground. The levels use the collision surface; `scripts/map_extract.py` keeps the
+  surface only for them and as this cross-check.
 
 ## 4. The blocker grid
 
@@ -59,7 +90,7 @@ VRF unpacks these from the archive and decompiles the compiled ones:
 
 | bits | rule |
 |---|---|
-| `0x1f` height level | The ground `z` at the cell centre, as the count of thresholds `96 + 128 i` (`i` 0..30) at or below `z + 0.01`. The step 128 is `worldspawn`'s `_dotatilegrid_stepheight`. |
+| `0x1f` height level | The collision surface's `z` at the cell centre (section 3), as the count of thresholds `96 + 128 i` (`i` 0..30) at or below `z + 0.01`. The step 128 is `worldspawn`'s `_dotatilegrid_stepheight`. |
 | `0x20` cliff edge | A cell not on the grid's outer ring with a 4-neighbour (not diagonal) of strictly lower level |
 | `0x40` fog blocker | Every cell holding an `ent_fow_blocker_node` origin, the cell index clamped into the grid (a few nodes lie just outside it) |
 | `0x80` tree | Every cell holding an `ent_dota_tree` origin |
@@ -83,8 +114,8 @@ more records at the file's end that are no tree entity.
 |---|---|
 | `blocker_grid.bin` | uint8 `[296 * 296]` (section 4) |
 | `tree_bit_to_cell.json` | `[{"bit", "gx", "gy"}]` (section 5) |
-| `ground.json` | `{"origin": -9472, "step": 64, "cells": 296, "rows": ...}`: `rows[gy][gx]` is the ground `z`, rounded to an integer, at the cell corner `(-9472 + 64 gx, -9472 + 64 gy)`, 0 where no mesh covers it ([inputs.md](inputs.md#2-the-ground-height-grid)) |
-| `meta.json` | The archive's sha256, the VRF version, the grid, the constants (level offset 96, tolerance 0.01, the step height and where it comes from), the rules as text, and counts: trees per lump, `.trm` agreement, blocker nodes and cells, the meshes and which are used, cells without ground, the flag histogram |
+| `ground.json` | `{"origin": -9472, "step": 64, "cells": 296, "rows": ...}`: `rows[gy][gx]` is the height cache's ground height, rounded to an integer, at the cell corner `(-9472 + 64 gx, -9472 + 64 gy)` (section 3; [inputs.md](inputs.md#2-the-ground-height-grid)) |
+| `meta.json` | The archive's sha256, the VRF version, the grid, the constants (level offset 96, tolerance 0.01, the step height and where it comes from), the rules as text, and counts: trees per lump, `.trm` agreement, blocker nodes and cells, the meshes and which are used, cells without collision surface, the height cache vs the surface at the ground grid's points, the flag histogram |
 
 `python scripts/fow_pack.py OUT FOW.bin` packs the first two into the parser's fog file ([inputs.md](inputs.md)).
 

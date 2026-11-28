@@ -34,4 +34,6 @@ def test_shipped_files(mid):
     origin, step, cells, rows = obs.ground_grid(str(d / maps.GROUND))
     assert (origin, step, cells) == (-9472, 64, 296)
     G = np.asarray(rows)
-    assert G.shape == (296, 296) and G.min() >= -1024 and 128 < G.max() < 2048  # heights in world units
+    i = np.arange(296); edge = np.minimum.outer(np.minimum(i, 295 - i), np.minimum(i, 295 - i))
+    inner = G[edge >= 40]  # the play area: heights in world units (near the edge the cache holds -16384 where no ground)
+    assert G.shape == (296, 296) and inner.min() >= -1024 and 128 < inner.max() < 2048

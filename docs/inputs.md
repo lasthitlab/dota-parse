@@ -102,7 +102,9 @@ ground-ring inputs: `ground.parquet` `g0..g31` in the lane frame and, in the who
 - **Lookup.** A sample reads the nearest cell, `round((world - origin) / step)`, clipped to the grid. A point outside
   the grid reads the edge, so the grid must cover everywhere the POV heroes go. Heights are clipped to the int16 range.
 - **The shipped grid** covers the whole map: origin -9472, step 64, 296 x 296 points (the fog grid's cell corners),
-  each the height of the map's collision surface ([map-extract.md](map-extract.md#3-the-ground-height-grid)).
+  each sampled from the map's height cache `maps/dota.vhcg`
+  ([map-extract.md](map-extract.md#3-the-grid-the-collision-surface-and-the-height-cache)). Near the grid's edge,
+  where the map has no ground, it holds -16384.
 - **Checks.** `dotaparse.obs.ground_grid` reads each file once per process. It raises `ValueError` when `rows` is not
   `cells` rows of `cells` values each.
 

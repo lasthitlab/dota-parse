@@ -15,13 +15,13 @@
  },
  "rules": {
   "grid": "origin and size from worldspawn _dotatilegrid_fogbounds_min / _max; cells of the GridNav cell size (64); cell (gx, gy) spans [origin + 64 gx, origin + 64 (gx + 1)), its centre is + 32",
-  "ground z": "at a point: the highest upward-facing triangle of the world collision meshes with no interaction layer or the npcclip / playerclip layers (water and window meshes left out) that the vertical line through the point meets; a point no mesh covers gets 0",
-  "level": "the count of i in 0..30 with level_offset + stepheight * i <= z + z_tol (stepheight: worldspawn _dotatilegrid_stepheight), z taken at the cell centre",
+  "surface z": "(the height levels) at a point: the highest upward-facing triangle of the world collision meshes with no interaction layer or the npcclip / playerclip layers (water and window meshes left out) that the vertical line through the point meets; a point no mesh covers gets 0",
+  "level": "the count of i in 0..30 with level_offset + stepheight * i <= z + z_tol (stepheight: worldspawn _dotatilegrid_stepheight), z the surface z at the cell centre",
   "0x80": "every cell holding an ent_dota_tree origin",
   "0x40": "every cell holding an ent_fow_blocker_node origin, the cell index clamped into the grid",
   "0x20": "a cell not on the grid's outer ring with a 4-neighbour (not diagonal) of strictly lower level",
   "tree bits": "ent_dota_tree entities numbered from 0: first the child lumps in the order of the parent lump's m_childLumps list, each in file order, then the parent lump (default_ents) in file order",
-  "ground.json": "the ground z (rounded) at the fog grid's cell corners origin + 64 k, k in 0..N-1, on both axes"
+  "ground.json": "the height cache maps/dota.vhcg at the fog grid's cell corners origin + 64 k, k in 0..N-1, on both axes: a flat coarse cell's height, else its subgrid interpolated bilinearly; rounded to the nearest integer"
  },
  "child_lumps": [
   "world_layer_dire_destruction",
@@ -74,8 +74,14 @@
    "used": false
   }
  ],
- "cells_without_ground": 3316,
- "ground_points_without_ground": 3296,
+ "cells_without_surface": 3316,
+ "ground_vs_surface": {
+  "points": 84320,
+  "equal": 74530,
+  "within_1": 78073,
+  "within_16": 81082,
+  "max": 17555
+ },
  "flags": {
   "0x0": 79509,
   "0x20": 5332,
