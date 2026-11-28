@@ -85,8 +85,9 @@ One row per unit per step. A step's rows are:
 
 Where the values come from:
 
-- **Attack stats.** They come from the lane file's `s` lines and `dotaparse/data/unit_attack.json`, which supplies
-  what a replay does not network (attack point, projectile speed). They stand in for the bot API's `GetAttackDamage`,
+- **Attack stats.** They come from the lane file's `s` lines and dotabc's tables of the game's build (`apt`, `proj`:
+  what a replay does not network; set A, builds 6980-6993, reads build 6987's, set B, builds 6995-6997, build 6997's;
+  [inputs.md](inputs.md) section 3). They stand in for the bot API's `GetAttackDamage`,
   `GetSecondsPerAttack`, `GetAttackPoint`, `GetAttackProjectileSpeed` and `GetAttackRange`. All stats are 0 from a lane
   file without `s` lines.
 - **Towers.** A tower row carries its place, health and attack projectiles. The rest is constant from the game's

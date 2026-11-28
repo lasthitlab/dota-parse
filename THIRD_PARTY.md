@@ -25,8 +25,9 @@ the parser, pip/uv for the Python package) under their own licences.
 ## Game data
 
 This repository contains no files extracted from the game or its replays. The parser reads replays you provide. The
-fog-of-war tables and the ground-height grid are required inputs that you supply (docs/inputs.md). The table of
-per-hero attack values in dotaparse/data/unit_attack.json lists numbers from the game's public unit definitions
-(npc_heroes.txt). The vocabularies and per-build tables come from dotabc, which generates them from
-[GameTracking-Dota2](https://github.com/SteamDatabase/GameTracking-Dota2).
+fog-of-war tables and the ground-height grid are required inputs that you supply (docs/inputs.md). The vocabularies
+and per-build tables, including the per-hero and creep attack values the build reads (attack point, projectile speed),
+come from dotabc, which generates them from [GameTracking-Dota2](https://github.com/SteamDatabase/GameTracking-Dota2)
+at one pinned commit per game build (dotabc's `tables/SOURCES.md`): build 6987 for the games of builds 6980-6993, build
+6997 for builds 6995-6997.
 Dota 2 is a trademark of Valve Corporation. This project is not affiliated with Valve.

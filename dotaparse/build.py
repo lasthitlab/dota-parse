@@ -615,11 +615,14 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             if CLEAN:  # what clean_labels needs for each hero's swings and releases (built lazily per hero)
                 ab.lane_ev, ab.classes, ab.hev = data["ev"], {e: h["class"] for e, h in data["heroes"].items()}, {}
             split, fold = split_of(g["id"])
+            if g.get("build") is None:
+                raise ValueError(f"{g['id']}: no build in {d / 'manifest'} (its KV set picks the attack values)")
+            kvs = vocab.kv_set(g["build"])
             orders = data["ev"].get("o", [])
             for team in (2, 3):
                 if heroes and pair[team] not in heroes:
                     continue
-                demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=TOWERS, data=data)
+                demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=TOWERS, data=data, kvs=kvs)
                 if V6:  # the whole game, one episode
                     demo.v6 = True
                     yield ({**obs.horn_fields(str(g["id"]), pair[team], 0.0, offset, True), "match": str(g["id"]), "order_dt": 0.0,

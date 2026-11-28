@@ -48,7 +48,8 @@ from pathlib import Path
 from typing import Any
 
 from dotaparse.lane import ORDER, Frame, Vision, load, mid_towers
-from dotaparse import consts
+from dotaparse import consts, vocab
+from dotabc.consts import HEROES
 
 STEP = 0.1
 VIEW = 1600         # stepdata.VIEW: lane creeps within this distance of our hero
@@ -58,13 +59,13 @@ SHOT_WINDOW = 2.0   # s: a unit's last launch kept as its shot
 LAGE_MAX = 255      # 1/30 s
 KIND = {"m": 2, "r": 3, "s": 4}
 EXTRA_COLS = ("act", "lage", "inc", "sp", "sx", "sy")
-# each unit's attack, from the lane file's "s" lines and data/unit_attack.json (the bot API's GetAttackDamage,
+# each unit's attack, from the lane file's "s" lines and the game build's dotabc tables (vocab.unit_attack: attack point
+# and projectile speed of the game's KV set; the bot API's GetAttackDamage,
 # GetSecondsPerAttack, GetAttackPoint, GetAttackProjectileSpeed, GetAttackRange): damage (the mean of min and max, plus
 # the bonus), seconds per attack (ms, at its attack speed), attack point (ms, the KV value: GetAttackPoint does not scale
 # it with attack speed), projectile speed (0 melee), range, armor x 10 (a creep's; 0 for a hero: the bot API gives no
 # hero armor). All 0 from a lane file without "s" lines.
 STAT_COLS = ("dmg", "spa", "apt", "proj", "rng", "armor")
-UNIT_ATTACK = json.loads((Path(__file__).parent / "data" / "unit_attack.json").read_text())
 KIND_LETTER = {2: "m", 3: "r", 4: "s"}
 WINDOW_STEP = 30.0  # s between the starts of consecutive windows (dotaparse.build), from 0
 MIN_CREEP_SHARE = 0.5  # a laning window: a lane creep within VIEW of the hero in at least this share of its steps
@@ -101,16 +102,16 @@ def mid_tower_tiers(frame: dict) -> dict[int, tuple[int, int]]:
 
 
 def hero_key(cls: str) -> str:
-    """A hero's entity class to its KV name in unit_attack.json.
+    """A hero's entity class to its KV name (dotabc's vocab/heroes.json).
 
     CDOTA_Unit_Hero_KeeperOfTheLight -> keeper_of_the_light; Nevermore -> nevermore (snake case first, then lower case).
 
     Raises:
-        KeyError: when neither spelling is in unit_attack.json.
+        KeyError: when neither spelling is in dotabc's hero list.
     """
     n = cls.removeprefix("CDOTA_Unit_Hero_")
     for k in (re.sub(r"(?<!^)(?=[A-Z])", "_", n).lower(), n.lower()):
-        if k in UNIT_ATTACK["hero"]:
+        if k in HEROES:
             return k
     raise KeyError(f"no KV for {cls}")
 
@@ -188,9 +189,12 @@ class Demo:
         towers: add the mid towers' rows (TOWER).
         raze_cd: the raze cooldown in s; 0 means RAZE_CD_REPLAY.
         data: an already parsed lane file (dotaparse.lane.load's dict); it gains cached fields.
+        kvs: the game's KV set (vocab.kv_set of its build): the attack point and projectile speed of its tables.
     """
 
-    def __init__(self, path: Path, sf: int, them: int, towers: bool = False, raze_cd: float = 0.0, data: dict | None = None):
+    def __init__(self, path: Path, sf: int, them: int, towers: bool = False, raze_cd: float = 0.0, data: dict | None = None, *,
+                 kvs: str):
+        self.attack = vocab.unit_attack(kvs)  # the game build's attack points and projectile speeds
         data = data if data is not None else load(path)  # (callers pass one parse for both sides)
         self.raze_cd = raze_cd or RAZE_CD_REPLAY  # the raze cooldown of the replay's patch (raze_state)
         self.heroes, self.frames, ev = data["heroes"], data["frames"], data["ev"]
@@ -354,7 +358,7 @@ class Demo:
             return (0,) * len(STAT_COLS)
         dmin, dmax, bonus, rng, bat, armor, agi = v
         if kind <= 1:
-            kv = UNIT_ATTACK["hero"][hero_key(self.heroes[ent]["class"])]
+            kv = self.attack["hero"][hero_key(self.heroes[ent]["class"])]
             speed = (100 + agi) / 100
             j = bisect.bisect_right(self.anim_t.get(ent, []), t + 1e-3) - 1
             if j >= 0:
@@ -362,7 +366,7 @@ class Demo:
                 speed += max(0.0, self.anim_r[ent][j] - (100 + (then[6] if then else agi)) / 100)
             armor = 0.0
         else:
-            kv, speed = UNIT_ATTACK["creep"][KIND_LETTER[kind]], 1.0
+            kv, speed = self.attack["creep"][KIND_LETTER[kind]], 1.0
         return (int(round((dmin + dmax) / 2 + bonus)), int(round(1000 * bat / speed)), int(round(1000 * kv["point"])),
                 int(kv["proj"]), int(rng), int(round(10 * armor)))
 

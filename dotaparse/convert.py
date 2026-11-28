@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 
 from dotaparse import expand, traj, whole
+from dotaparse.vocab import KVS, kv_set  # noqa: F401 (KVS re-exported)
 from dotaparse.traj import _i16
 from dotaparse.whole import BLOCK, SMALL, TABLES6
 
@@ -464,23 +465,7 @@ def extract(tars, root) -> list[Path]:
     return dirs
 
 
-# the static KV set of a game build: the builds whose static values (ability, hero and unit KV) differ. Builds 6980-6993
-# use set A, 6995-6997 set B. The conversion stores only each game's set name (meta.json ep_meta); dotabc loads the
-# values at training time
-KVS = (("A", 6980, 6993), ("B", 6995, 6997))
-EP_META = ("match", "build", "kvs")
-
-
-def kv_set(build: int) -> str:
-    """The KV set name of a game build.
-
-    Raises:
-        ValueError: the build is in no set of KVS.
-    """
-    for k, lo, hi in KVS:
-        if lo <= int(build) <= hi:
-            return k
-    raise ValueError(f"build {build}: in no KV set {KVS}")
+EP_META = ("match", "build", "kvs")  # kvs: the game's KV set (dotaparse.vocab.kv_set)
 
 
 def episode_meta(out, manifests) -> None:

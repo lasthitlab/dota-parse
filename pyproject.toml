@@ -26,6 +26,3 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["dotaparse"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"dotaparse/data" = "dotaparse/data"

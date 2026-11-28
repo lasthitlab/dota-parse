@@ -23,6 +23,48 @@ ABILITIES: list[str] = json.loads((VOCAB / "abilities.json").read_text())["names
 CAST: dict = json.loads((BUILDS / STATIC_BUILD / "cast_points.json").read_text())["abilities"]
 _UNITS: dict = {}
 _MODS: list = []
+_ATTACK: dict = {}
+
+# the static KV set of a game build: the builds whose static values (ability, hero and unit KV) differ. Builds 6980-6993
+# use set A, 6995-6997 set B (dotabc.inputs' KV sets). KV_BUILD names the dotabc tables of each set
+# (dotabc/tables/builds/<build>, from the GameTracking-Dota2 commit dotabc/tables/SOURCES.md pins for that build)
+KVS = (("A", 6980, 6993), ("B", 6995, 6997))
+KV_BUILD = {"A": "6987", "B": "6997"}
+CREEP_ROW = {"m": "melee", "r": "ranged", "s": "siege"}  # obs.KIND_LETTER's creep letters -> dotabc's units-table rows
+
+
+def kv_set(build: int) -> str:
+    """The KV set name of a game build.
+
+    Raises:
+        ValueError: the build is in no set of KVS.
+    """
+    for k, lo, hi in KVS:
+        if lo <= int(build) <= hi:
+            return k
+    raise ValueError(f"build {build}: in no KV set {KVS}")
+
+
+def unit_attack(kvs: str) -> dict:
+    """The attack values a replay does not network, from the KV set's dotabc tables (units.json).
+
+    Args:
+        kvs: a KV set name (KVS).
+
+    Returns:
+        {"hero": {KV hero key: {"point", "proj"}}, "creep": {"m" | "r" | "s": {"point", "proj"}}}: the attack point (s,
+        the KV value) and the projectile speed (0 for a melee unit, whose KV projectile speed is unused).
+    """
+    if kvs not in _ATTACK:
+        t = json.loads((BUILDS / KV_BUILD[kvs] / "units.json").read_text())["tables"]
+
+        def rows(tab, names):
+            c = tab["columns"]; i_r, i_pt, i_pr = c.index("ranged"), c.index("attack_point"), c.index("projectile_speed")
+            return {k: {"point": tab["rows"][n][i_pt], "proj": tab["rows"][n][i_pr] if tab["rows"][n][i_r] else 0.0} for k, n in names}
+
+        _ATTACK[kvs] = {"hero": rows(t["heroes"], [(h, h) for h in t["heroes"]["rows"]]),
+                        "creep": rows(t["units"], list(CREEP_ROW.items()))}
+    return _ATTACK[kvs]
 
 
 def load_ids() -> dict[str, int]:

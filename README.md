@@ -107,7 +107,7 @@ Two inputs are derived from the game's map and are not shipped. [docs/inputs.md]
 | Ground-height grid (JSON) | the build's ground-ring inputs | `$DOTAPARSE_GROUND` |
 
 The tables must describe the map of the game version the replays were recorded on. The vocabularies and per-build
-tables come from dotabc; the per-hero attack values are in `dotaparse/data/unit_attack.json`.
+tables, the per-hero and creep attack values among them, come from dotabc.
 
 ## 5. Quick Start
 
@@ -185,8 +185,7 @@ Each manifest record needs `id`, `build` and `pair`. `build` must fall in one of
 │   ├── convert.py, traj.py,
 │   │   whole.py, expand.py,
 │   │   tokens.py                   # Built tables -> conversion (track streams)
-│   ├── consts.py, vocab.py         # Layout constants, vocabularies (from dotabc)
-│   └── data/unit_attack.json       # Per-hero and creep attack values
+│   └── consts.py, vocab.py         # Layout constants, vocabularies and attack values (from dotabc)
 ├── scripts
 │   ├── parse.py                    # Parse local replays
 │   ├── build_pack.py               # Build and convert one pack
