@@ -5,9 +5,9 @@ Parquet tables and files below. The conversion turns built directories into the 
 (section 8). The schemas here are the `pa.schema` definitions in `dotaparse/build.py`, `dotaparse/stepdata.py` and
 `dotaparse/obs.py`; the code is the reference.
 
-This document describes the default recipe (`DOTAPARSE_V6=1`, `DOTAPARSE_TOWERS=1`, `DOTAPARSE_CLEAN=all`,
-[pipeline.md](pipeline.md#10-the-recipe-and-its-environment-variables)). Columns marked **V6** exist only in the
-whole-game build, and `lm` only with the `mask` cleaning rule.
+This document describes the default recipe (`DOTAPARSE_TOWERS=1`, `DOTAPARSE_CLEAN=all`,
+[pipeline.md](pipeline.md#10-the-recipe-and-its-environment-variables)). Every episode is a whole game seen from one side;
+`lm` exists only with the `mask` cleaning rule.
 
 Contents
 
@@ -42,10 +42,10 @@ Contents
 One row per unit per step. A step's rows are:
 
 - our hero;
-- their hero, while it is alive and our team sees it (V6: or as a remembered "fog" row, below);
+- their hero, while it is alive and our team sees it (or as a remembered "fog" row, below);
 - the lane creeps within 1600 of our hero: ours, and theirs when our team sees them;
 - each team's mid tier 1 and 2 towers while alive (kind 5);
-- V6: the two power-rune spots (kind 6), at every step that has unit rows.
+- the two power-rune spots (kind 6), at every step that has unit rows.
 
 | column | dtype | meaning |
 |---|---|---|
@@ -74,14 +74,14 @@ One row per unit per step. A step's rows are:
 | `rngb` | int16 | The attack range bonus that the bot's `GetAttackRange` includes and `rng` lacks (Dragon Lance / Hurricane Pike, dragon form, Enchant Totem); 0 on creeps and towers |
 | `hlvl` | uint8 | A hero's level (theirs only on rows where they are seen); 0 for non-heroes |
 | `bdp` | uint8 | A tier 2+ tower's backdoor protection: on unless an enemy creep was within 900 in the last 15 s. 0 for non-towers and tier 1 towers, which have none. |
-| `wx wy` | int16 | **V6.** World position |
-| `wfx wfy` | int16 | **V6.** Facing, world axes, x 100 |
-| `wsx wsy` | int16 | **V6.** Shot target less position, world axes |
-| `fog` | uint16 | **V6.** Their hero's remembered row: steps since the last sighting. 0 on a seen row. |
-| `vh vmh vm vmm vhr vmr` | int16 | **V6.** A hero's health, max health, mana, max mana, health regen x 100, mana regen x 100 (from the lane file's frames and the items sidecar's `r` lines) |
-| `rst` | int8 | **V6.** Rune-spot rows: our team's record status, 0 unknown, 1 available, 2 missing ([rune-sight.md](rune-sight.md)) |
-| `rty` | int8 | **V6.** Rune-spot rows: the record's rune type (-1 none) |
-| `rsn` | uint16 | **V6.** Rune-spot rows: steps since the record's stamp, capped at 6000 |
+| `wx wy` | int16 | World position |
+| `wfx wfy` | int16 | Facing, world axes, x 100 |
+| `wsx wsy` | int16 | Shot target less position, world axes |
+| `fog` | uint16 | Their hero's remembered row: steps since the last sighting. 0 on a seen row. |
+| `vh vmh vm vmm vhr vmr` | int16 | A hero's health, max health, mana, max mana, health regen x 100, mana regen x 100 (from the lane file's frames and the items sidecar's `r` lines) |
+| `rst` | int8 | Rune-spot rows: our team's record status, 0 unknown, 1 available, 2 missing ([rune-sight.md](rune-sight.md)) |
+| `rty` | int8 | Rune-spot rows: the record's rune type (-1 none) |
+| `rsn` | uint16 | Rune-spot rows: steps since the record's stamp, capped at 6000 |
 
 Where the values come from:
 
@@ -93,11 +93,11 @@ Where the values come from:
 - **Towers.** A tower row carries its place, health and attack projectiles. The rest is constant from the game's
   KV: max health and attack stats, no activity, no last attack time, facing 0, height the ground's.
 - **Visibility.** `seen` is the game's own visibility from the frame's `vis` field.
-- **Remembered rows (V6).** A fog row appears at each step with unit rows where their hero is alive but not seen,
+- **Remembered rows.** A fog row appears at each step with unit rows where their hero is alive but not seen,
   after a sighting. It is a copy of the last seen row at the new step, with `seen` 0, `fog` set, no activity, attack or
   launches (`act` 0, `lage` 255, `inc sp sx sy wsx wsy` 0), and the level, vitals and modifiers as last seen. Their
   hero's death clears the memory.
-- **Rune-spot rows (V6).** `x y` are the spot's lane-frame position, `wx wy` its world position, `z` its ground,
+- **Rune-spot rows.** `x y` are the spot's lane-frame position, `wx wy` its world position, `z` its ground,
   `tgt` -1 and `lage` 255.
 
 ## 3. steps.parquet
@@ -112,12 +112,12 @@ One row per labelled step. A step with no row is a no-op.
 | `tgt` | int16 | An attack's target (ent code; a rune pickup is an attack on the spot's code). A cast's raze index 0-2, -1 another ability. |
 | `px py` | int16 | A move's destination, lane frame |
 | `n` | uint8 | The orders in the step |
-| `wpx wpy` | int16 | **V6.** The click's world point |
+| `wpx wpy` | int16 | The click's world point |
 | `lm` | uint8 | Label mask (the `mask` rule): 1 means no type, cell or target loss |
-| `rk` | uint8 | **V6.** The label's source: the raw order type (1-40) of the click it came from, or a code below for a label that is not the click as given |
-| `tc` | uint8 | **V6.** The click's time after the step's time, ms (0-255). Steps are aligned to the last frame before the click, so this is about 33-133 |
-| `nu` | uint8 | **V6.** The other units the same order commands (Invoker's forge spirits, illusions, summons) |
-| `seq` | uint8 | **V6.** The order's index among its player's orders of the same tick, in file order (same-tick orders share `t`) |
+| `rk` | uint8 | The label's source: the raw order type (1-40) of the click it came from, or a code below for a label that is not the click as given |
+| `tc` | uint8 | The click's time after the step's time, ms (0-255). Steps are aligned to the last frame before the click, so this is about 33-133 |
+| `nu` | uint8 | The other units the same order commands (Invoker's forge spirits, illusions, summons) |
+| `seq` | uint8 | The order's index among its player's orders of the same tick, in file order (same-tick orders share `t`) |
 
 `rk` codes for rewritten and synthetic labels (`build.RK`):
 
@@ -147,9 +147,9 @@ One row per step.
 | `step` | uint16 | Step |
 | `g0..g31` | int16 | The ground height around our hero, lane frame. Sample `2k + j` lies at radius 200 (`j` 0) or 400 (`j` 1), in direction `k x 22.5` degrees from `along` toward `across`. Each reads the nearest cell of the ground grid ([inputs.md](inputs.md)). |
 | `mana cd1 cd2 cd3 learned` | int16 | Legacy Shadow Fiend raze columns kept for the layout (our mana, each raze's cooldown left in 0.01 s, razes learnt) |
-| `w0..w31` | int16 | **V6.** The same ground ring in world axes (direction from `+x` toward `+y`) |
-| `tod` | int16 | **V6.** Time of day x 10000 |
-| `alive` | uint8 | **V6.** Their hero alive |
+| `w0..w31` | int16 | The same ground ring in world axes (direction from `+x` toward `+y`) |
+| `tod` | int16 | Time of day x 10000 |
+| `alive` | uint8 | Their hero alive |
 
 ## 5. abil.parquet, casts.parquet, mods.parquet
 
@@ -191,14 +191,14 @@ wind-up) gives no row and no step label.
 | `slot` | int16 | Ability slot (-1 for an item) |
 | `ab` | int16 | Ability id (0 for an item or unknown) |
 | `item` | int16 | 1 for an item cast |
-| `tgt` | int16 | The unit target, ent code (-9 none). **V6:** a tree cast (type 7) stores the tree as clicked: its id, or 2475 + the entity index of a temporary tree |
+| `tgt` | int16 | The unit target, ent code (-9 none). a tree cast (type 7) stores the tree as clicked: its id, or 2475 + the entity index of a temporary tree |
 | `px py` | int16 | The point, lane frame (0 0 none) |
 | `beh` | int16 | The ability's behaviour bits: 1 no target, 2 unit target, 4 point, 8 AoE, 16 channelled, 32 toggle, 64 autocast, 128 passive, 256 vector targeting, 512 immediate, 1024 directional |
 | `iid` | int16 | For an item cast, the item id (dotabc's item ids; 0 unknown) |
-| `wpx wpy` | int16 | **V6.** The point, world axes |
-| `tc seq nu` | uint8 | **V6.** As in steps.parquet, for this click (so a cast's order against a move in the same step is known) |
-| `temp` | uint8 | **V6.** 1 for a cast on a temporary tree |
-| `tpx tpy` | float32 | **V6.** For a temporary tree, the world point of the hero's latest cast-at-position click 0.1-1.5 s before (the planting click); else NaN. A static tree's position is not stored |
+| `wpx wpy` | int16 | The point, world axes |
+| `tc seq nu` | uint8 | As in steps.parquet, for this click (so a cast's order against a move in the same step is known) |
+| `temp` | uint8 | 1 for a cast on a temporary tree |
+| `tpx tpy` | float32 | For a temporary tree, the world point of the hero's latest cast-at-position click 0.1-1.5 s before (the planting click); else NaN. A static tree's position is not stored |
 
 `slot` and `ab` identify the ability through the order's `ab` (the ability's entity index), joined to the abilities
 sidecar's `ai`.
@@ -218,7 +218,7 @@ The modifiers the bot API shows on each unit row at a step. Every column is int1
 - **Which modifiers.** The vocabulary's "own" names appear on our hero only, and an unseen unit shows none.
 - **Remaining duration.** The game's `duration - (game time - creation time)`. The offset between the items sidecar's
   clock and the creation times is estimated per game as the median over the additions.
-- **Fog rows (V6).** A remembered row carries their hero's modifiers as last seen.
+- **Fog rows.** A remembered row carries their hero's modifiers as last seen.
 
 ### mods_inst.parquet
 
@@ -284,7 +284,7 @@ A use is kept only when the item's own state confirms it within 3 s of the click
 or the item gone from its slot (not moved to another slot). Of several clicks before one change, the last is the
 label.
 
-### kills.parquet (V6)
+### kills.parquet
 
 Each lane-creep death in the episode, from the lane file's `k` lines. A death whose creep was not found (`ent` -1) is
 left out.
@@ -305,7 +305,7 @@ Our last hit is `who == 1 and deny == 0`; our deny is `who == 1 and deny == 1`.
 
 Our vector-targeted casts with their second point: see [vector-casts.md](vector-casts.md).
 
-### clicks.parquet (V6)
+### clicks.parquet
 
 Every click that commands our hero, from the episode's first frame to its end, before any filter, with what became of
 it. For analysis; the conversion copies it but no stream reads it.
@@ -417,7 +417,7 @@ A JSON list, one record per episode, in `ep` order:
 
 ### flags
 
-A text file of the build's settings: the base line, a `v6:` line, and a `clean:` line with the active rules and their
+A text file of the build's settings: the base line, a `whole game:` line, and a `clean:` line with the active rules and their
 counts.
 
 ### skipped_games.json
@@ -458,10 +458,10 @@ which module writes what.
 
 What goes into the streams:
 
-- **u: units.** The unit columns from `kind` to `bdp` and the V6 columns (41), keyed by `ent`. `tgt` is not stored.
+- **u: units.** The unit columns from `kind` to `bdp` and the whole-game columns (41), keyed by `ent`. `tgt` is not stored.
 - **m: modifiers.** `rem st`, keyed by the unit's track and `mod`.
 - **a: abilities.** The 11 state columns, keyed by `who` and `slot`.
-- **g: globals.** The ground, raze and V6 ground columns (71).
+- **g: globals.** The ground, raze and whole-game ground columns (71).
 - **h: standing order.** In both frames (8 columns): the previous label's type, its move cell from this step's hero,
   the steps since it changed, the attack target. It is stored per step rather than derived by the reader.
 
@@ -473,7 +473,7 @@ per-build KV values at load time.
 
 | field | meaning |
 |---|---|
-| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `history` (`"events"`), `self_mask`, `mod_keep` (null), `mod_kinds`, `mod_kind_md5`, `kv_md5` (null), `kv_device`, `a_cols`, `RNGB`, `HLVL`, `THEM_R`, `STEP_COUNTS`, `src_md5`, `v6`, `whole_md5` |
+| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `history` (`"events"`), `self_mask`, `mod_keep` (null), `mod_kinds`, `mod_kind_md5`, `kv_md5` (null), `kv_device`, `a_cols`, `RNGB`, `HLVL`, `THEM_R`, `STEP_COUNTS`, `src_md5`, `layout_version` (1), `whole_md5` |
 | `T`, `Tg`, `E`, `G`, `pmax`, `files`, `bytes` | Block length (301), the longest game, blocks, games, the most unit rows in a step (rounded up to 8), stream file shapes, total stream bytes |
 | `dirs` | The source directories, indexed by `fi.npy` |
 | `ep_meta` | `{"cols": ["match", "build", "kvs"], "rows": [...]}`, one row per game: the server build and its static KV set (`A` or `B`, `dotaparse.convert.KVS`) |

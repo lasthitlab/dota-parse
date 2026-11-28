@@ -23,7 +23,7 @@ Contents
 
 ## 1. What the build writes
 
-With `DOTAPARSE_V6=1`, every step that has unit rows gets one row per power spot in `units.parquet`. A spot row has
+Every step that has unit rows gets one row per power spot in `units.parquet`. A spot row has
 kind 6 and ent `-20 + slot`: spot 0 at world (-1640, 1112), spot 1 at (1180, -1216). It carries our team's record in
 three columns:
 

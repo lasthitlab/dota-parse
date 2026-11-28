@@ -101,7 +101,7 @@ The numbers below are the ones written in the code's docstrings and comments.
 
 ### The match counts
 
-`attacks games` prints, and `build_pack` stores in `NAME.json` (`shard7[].attacks_stats`), these counts:
+`attacks games` prints, and `build_pack` stores in `NAME.json` (`shards[].attacks_stats`), these counts:
 
 | count | meaning |
 |---|---|

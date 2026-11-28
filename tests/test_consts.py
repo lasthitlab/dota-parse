@@ -6,11 +6,11 @@ from dotaparse import consts, vocab
 
 
 def test_layout_matches_dotabc():
-    same = ["ATTACK_ACTS", "LAGE_CAP", "LAST", "NGROUND", "ORDER", "RAZE", "NRAZE", "RAZE_CD", "NF_V6", "MAXU_V6",
-            "NG_V6", "NTYPE", "NDIR"]
+    same = ["ATTACK_ACTS", "LAGE_CAP", "LAST", "NGROUND", "ORDER", "RAZE", "NRAZE", "RAZE_CD", "NF_STORED", "MAXU_STORED",
+            "NG_STORED", "NF_BASE", "NG_BASE", "U_FOG", "U_ABS", "U_VIT", "U_RUNE", "G_RAD", "G_TIME",
+            "G_ALIVE", "NTYPE", "NDIR"]
     for k in same:
         assert getattr(consts, k) == getattr(bc, k), k
-    assert consts.NF == bc.NF_CONV and consts.NG == bc.NG_CONV
     assert np.array_equal(consts.RADII, bc.RADII)
 
 

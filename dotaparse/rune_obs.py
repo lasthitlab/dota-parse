@@ -1,8 +1,8 @@
 """The two river power-rune spots as the bot scripting API reports them, reconstructed from a replay.
 
 The bot API exposes, per team, a record for each rune spot: GetRuneStatus, GetRuneType and GetRuneTimeSinceSeen on
-RUNE_POWERUP_1 and RUNE_POWERUP_2 (the bounty spots are not used: they have no rows and no pickup labels). With
-DOTAPARSE_V6=1 dotaparse.build writes each spot at each step as a unit row (kind obs.RUNE, ent RUNE_ENT + slot) carrying
+RUNE_POWERUP_1 and RUNE_POWERUP_2 (the bounty spots are not used: they have no rows and no pickup labels).
+dotaparse.build writes each spot at each step as a unit row (kind obs.RUNE, ent RUNE_ENT + slot) carrying
 our team's record in three columns:
 
   rst  the status: UNKNOWN 0, AVAILABLE 1, MISSING 2 (RUNE_STATUS_*)

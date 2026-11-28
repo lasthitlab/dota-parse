@@ -1,10 +1,10 @@
-"""Build and convert one pack: a parse tar + its manifest -> OUT/NAME.built7.tar, OUT/NAME.shard7.tar, OUT/NAME.json.
+"""Build and convert one pack: a parse tar + its manifest -> OUT/NAME.built.tar, OUT/NAME.shards.tar, OUT/NAME.json.
 
     python scripts/build_pack.py PARSE_TAR MANIFEST OUT [--games IDS_FILE] [--name NAME] [--prefix P]
 
 PARSE_TAR holds the games' raw parse files zstd-compressed (ID.jsonl.zst, ID.items.jsonl.zst, ID.abil.jsonl.zst);
 MANIFEST is JSON with "games": [{"id", "build", ...}]. --games keeps only the listed game ids. The work directory
-OUT/wNAME (raw/, out/cK built chunks, out7/cK shards) is kept for inspection; it must not exist yet.
+OUT/wNAME (raw/, out/cK built chunks, shards/cK shards) is kept for inspection; it must not exist yet.
 """
 from __future__ import annotations
 
@@ -56,8 +56,8 @@ def main() -> None:
     w.mkdir(parents=True)
     nf = unpack(a.parse_tar, w / "raw", {str(g["id"]) for g in recs})
     built = build_pack(w, a.prefix or name, recs)
-    subprocess.run(["tar", "-C", str(w / "out"), "-cf", str(a.out / f"{name}.built7.tar"), "."], check=True)
-    subprocess.run(["tar", "-C", str(w / "out7"), "-cf", str(a.out / f"{name}.shard7.tar"), "."], check=True)
+    subprocess.run(["tar", "-C", str(w / "out"), "-cf", str(a.out / f"{name}.built.tar"), "."], check=True)
+    subprocess.run(["tar", "-C", str(w / "shards"), "-cf", str(a.out / f"{name}.shards.tar"), "."], check=True)
     (a.out / f"{name}.json").write_text(json.dumps(built))
     print0(f"{name}: {len(recs)} games ({nf} raw files), {len(built['fail'])} failed checks -> {a.out}")
 

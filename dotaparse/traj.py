@@ -19,7 +19,7 @@ modifier and ability tokens) is derived by dotabc.
 Row order: a step's unit rows are stored in ent order (the slots' tie-break), a unit's modifiers in (mod, occurrence)
 order; the model sums a slot's modifiers, so their order within the slot does not matter.
 
-This module holds the table layouts (TABLES), the helpers that read a built directory and cut it into episode subsets,
+This module holds the tables' base columns (dotaparse.whole.TABLES adds the whole-game ones), the helpers that read a built directory and cut it into episode subsets,
 and the conversion's meta.json `input` record and sidecar tables. The encoder itself is dotaparse.convert.
 """
 from __future__ import annotations
@@ -37,8 +37,6 @@ MCOLS = ("rem", "st")
 ACOLS = ("ab", "lvl", "ph", "cd", "mc", "ok", "ch", "hd", "ac", "au", "tg")
 GCOLS = tuple(f"g{i}" for i in range(NGROUND)) + ("mana", "cd1", "cd2", "cd3", "learned")
 HCOLS = ("la_t", "cell", "age", "tgt")  # la_t 0 no standing order, else 1 + its type; cell its move cell; age the steps since it changed
-# table -> (key columns, value columns); the modifiers' key ut is their unit's track index in the episode (-1 none)
-TABLES = {"u": (("ent",), UCOLS), "m": (("ut", "mod"), MCOLS), "a": (("who", "slot"), ACOLS), "g": ((), GCOLS), "h": ((), HCOLS)}
 STREAMS = ("tk", "tn", "rs", "rl", "base", "mode", "ev", "d8")  # track keys, runs per track; run starts, run lengths; base, mode per (track, column); events; int8 deltas
 CNT = ("tracks", "runs", "rows", "events", "d8")  # per-episode counts of a table, in this order
 NSLOT, NA = 6, 12

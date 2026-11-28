@@ -6,7 +6,7 @@ into steps of STEP seconds, each step taking its nearest frame, and returns per 
 
   units   our hero; their hero when alive and seen by our team; the lane creeps within VIEW of our hero (ours, and theirs
           when our team sees them); with towers=True each team's mid tier 1 and 2 (kind TOWER). The columns are
-          stepdata.UNIT_COLS, then EXTRA_COLS, then STAT_COLS, and with `v6` set V6_COLS in Demo.v6_rows.
+          stepdata.UNIT_COLS, then EXTRA_COLS, then STAT_COLS, and WORLD_COLS in Demo.world_rows.
   ground  our hero's world place sampled into 32 ground heights around it (ground_rings), then stepdata.RAZE_COLS
           (legacy Shadow Fiend raze columns kept for the layout).
 
@@ -67,8 +67,6 @@ EXTRA_COLS = ("act", "lage", "inc", "sp", "sx", "sy")
 # hero armor). All 0 from a lane file without "s" lines.
 STAT_COLS = ("dmg", "spa", "apt", "proj", "rng", "armor")
 KIND_LETTER = {2: "m", 3: "r", 4: "s"}
-WINDOW_STEP = 30.0  # s between the starts of consecutive windows (dotaparse.build), from 0
-MIN_CREEP_SHARE = 0.5  # a laning window: a lane creep within VIEW of the hero in at least this share of its steps
 # the mid towers' rows (kind TOWER): each team's mid tier 1 and 2 while alive, wherever they are (the bot API's
 # GetTower; the replay's towers). Without them a policy cannot see the towers that kill it in a whole game. What a replay
 # networks of a tower is its place, health and attack projectiles (the launches); the rest is constant: max health and
@@ -78,7 +76,7 @@ MIN_CREEP_SHARE = 0.5  # a laning window: a lane creep within VIEW of the hero i
 TOWER = 5
 TOWER_STATS = {1: {"hp": 1800, "stats": (90, 818, 600, 750, 700, 120)}, 2: {"hp": 2500, "stats": (172, 818, 600, 750, 700, 160)}}
 RUNE = 6  # a rune spot's row (written by dotaparse.build, see dotaparse.rune_obs)
-V6_COLS = ("wx", "wy", "wfx", "wfy", "wsx", "wsy")  # Demo.v6_rows: world place, facing x 100, shot target less place
+WORLD_COLS = ("wx", "wy", "wfx", "wfy", "wsx", "wsy")  # Demo.world_rows: world place, facing x 100, shot target less place
 
 
 def mid_tower_tiers(frame: dict) -> dict[int, tuple[int, int]]:
@@ -200,7 +198,7 @@ class Demo:
         self.heroes, self.frames, ev = data["heroes"], data["frames"], data["ev"]
         self.sf, self.them = sf, them
         self.towers = towers  # the mid towers' rows (TOWER)
-        self.v6 = False  # set by dotaparse.build: episode() also keeps v6_rows [units, V6_COLS] (world-frame values)
+        self.world_rows = None  # set by episode(): its units' world-frame values [units, WORLD_COLS]
         self.us = self.heroes[sf]["team"]
         towers = mid_towers(next(f for f in self.frames if f["t"] >= 0))
         self.lane = Frame(towers[self.us], towers[5 - self.us])
@@ -495,7 +493,7 @@ class Demo:
             cds, learnt = self.raze_state(f["t"])  # stepdata.RAZE_COLS
             grounds.append((ep, step, me[1], me[2], i16(me[5]), *[i16(100 * c) for c in cds], int(learnt)))
         units = None if columns else []
-        self.v6_rows = np.zeros((0, len(V6_COLS)), np.int64)
+        self.world_rows = np.zeros((0, len(WORLD_COLS)), np.int64)
         if c_ent:
             def i16v(v):
                 return np.clip(np.rint(v), -32768, 32767).astype(np.int64)
@@ -532,12 +530,12 @@ class Demo:
                         v = fcache[yaw] = self.facing(yaw)
                     fxy.append(v)
             row_ent = [-1 if k == 0 else -2 if k == 1 else e for e, k in zip(c_ent, c_kind)]
-            if self.v6:  # the world frame's values: place, facing (cos, sin of the yaw x 100), shot target less place
-                rad = np.radians(np.array([0.0 if k == TOWER else yw for k, yw in zip(c_kind, c_yaw)], dtype=np.float64))
-                tw_ = np.array(c_kind) == TOWER
-                wfx = np.where(tw_, 0, np.clip(np.rint(100 * np.cos(rad)), -100, 100)).astype(np.int64)
-                wfy = np.where(tw_, 0, np.clip(np.rint(100 * np.sin(rad)), -100, 100)).astype(np.int64)
-                self.v6_rows = np.stack([i16v(X), i16v(Y), wfx, wfy, np.where(has, i16v(X[TGi] - X), 0), np.where(has, i16v(Y[TGi] - Y), 0)], 1)
+            # the world frame's values: place, facing (cos, sin of the yaw x 100), shot target less place
+            rad = np.radians(np.array([0.0 if k == TOWER else yw for k, yw in zip(c_kind, c_yaw)], dtype=np.float64))
+            tw_ = np.array(c_kind) == TOWER
+            wfx = np.where(tw_, 0, np.clip(np.rint(100 * np.cos(rad)), -100, 100)).astype(np.int64)
+            wfy = np.where(tw_, 0, np.clip(np.rint(100 * np.sin(rad)), -100, 100)).astype(np.int64)
+            self.world_rows = np.stack([i16v(X), i16v(Y), wfx, wfy, np.where(has, i16v(X[TGi] - X), 0), np.where(has, i16v(Y[TGi] - Y), 0)], 1)
             if columns:  # (the same values as the rows below, as arrays)
                 N = len(c_ent)
                 for kind, yaw in zip(c_kind, c_yaw):  # (facing by yaw, memoised: a few hundred yaws a window)
@@ -701,7 +699,7 @@ class Demo:
         perm = np.lexsort((order, cat, j_))
         N = len(perm)
         if N == 0:
-            self.v6_rows = np.zeros((0, len(V6_COLS)), np.int64)
+            self.world_rows = np.zeros((0, len(WORLD_COLS)), np.int64)
             return None, grounds, n
 
         def col(k, cname, dt):
@@ -803,12 +801,12 @@ class Demo:
                 fxy.append(v)
         FXY = np.fromiter(itertools.chain.from_iterable(fxy), np.int64, 2 * N).reshape(N, 2)
         row_ent = np.where(K_ == 0, -1, np.where(K_ == 1, -2, E))
-        self.v6_rows = np.zeros((0, len(V6_COLS)), np.int64)
-        if self.v6:  # the world frame's values: place, facing (cos, sin of the yaw x 100), shot target less place
-            rad = np.radians(np.where(tower, 0.0, YAW))
-            wfx = np.where(tower, 0, np.clip(np.rint(100 * np.cos(rad)), -100, 100)).astype(np.int64)
-            wfy = np.where(tower, 0, np.clip(np.rint(100 * np.sin(rad)), -100, 100)).astype(np.int64)
-            self.v6_rows = np.stack([i16v(X), i16v(Y), wfx, wfy, np.where(has, i16v(X[TGi] - X), 0), np.where(has, i16v(Y[TGi] - Y), 0)], 1)
+        self.world_rows = np.zeros((0, len(WORLD_COLS)), np.int64)
+        # the world frame's values: place, facing (cos, sin of the yaw x 100), shot target less place
+        rad = np.radians(np.where(tower, 0.0, YAW))
+        wfx = np.where(tower, 0, np.clip(np.rint(100 * np.cos(rad)), -100, 100)).astype(np.int64)
+        wfy = np.where(tower, 0, np.clip(np.rint(100 * np.sin(rad)), -100, 100)).astype(np.int64)
+        self.world_rows = np.stack([i16v(X), i16v(Y), wfx, wfy, np.where(has, i16v(X[TGi] - X), 0), np.where(has, i16v(Y[TGi] - Y), 0)], 1)
         ST = np.fromiter(itertools.chain.from_iterable(c_stats), np.int64, len(STAT_COLS) * N).reshape(N, len(STAT_COLS))
         units = {"ep": np.full(N, ep, np.int64), "step": J_, "ent": row_ent, "kind": K_, "side": SIDE, "x": i16v(A), "y": i16v(B),
                  "z": Z, "hp": hp, "health": raw, "tgt": np.full(N, -1, np.int64), "seen": SEEN, "fx": FXY[:, 0], "fy": FXY[:, 1],
@@ -953,22 +951,21 @@ def horn_offset(frames: list[dict]) -> float:
     return -t0
 
 
-def horn_fields(m: str, side: str, start: float, offset: float, horn: bool) -> dict:
-    """A window's id and stored start.
+def horn_fields(m: str, side: str, start: float, offset: float) -> dict:
+    """An episode's id and stored start.
+
+    The episode is placed in true time: every lookup (frames, orders, sidecars) is at the stored start (start - offset),
+    the id carries that stored start to 6 decimals (item_obs.episode_rows reads it back), and true_start_s, offset_s and
+    clock_basis are recorded.
 
     Args:
         m: the match id.
         side: the side's name, written into the id.
-        start: the window's start; true game time when `horn` is set, else stored frame time.
+        start: the episode's start in true game time.
         offset: horn_offset of the replay.
-        horn: windows are placed in true time. Every lookup (frames, orders, sidecars) is then at the stored start
-            (start - offset), the id carries that stored start to 6 decimals (item_obs.episode_rows reads it back),
-            and true_start_s, offset_s and clock_basis are recorded.
 
     Returns:
-        {"id", "start"} (plus the true-time fields with `horn`).
+        {"id", "start", "true_start_s", "offset_s", "clock_basis"}.
     """
-    if not horn:
-        return {"id": f"{m}@{start:.1f}:{side}", "start": start}
     raw = start - offset
     return {"id": f"{m}@{raw:.6f}:{side}", "start": raw, "true_start_s": start, "offset_s": offset, "clock_basis": "first_frame"}

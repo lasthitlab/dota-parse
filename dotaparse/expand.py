@@ -14,12 +14,11 @@ from pathlib import Path
 import numpy as np
 
 from dotaparse.stepdata import NGROUND, read
-from dotaparse.consts import MAXU, NDIR, NF, RADII
+from dotaparse.consts import MAXU_STORED, NDIR, RADII
 NO_ENT = -32768  # Sparse.last_ent of an empty slot
 RNGB = True  # units' rng is the total attack range: the stored base range plus rngb (meta.json input "RNGB")
 THEM_R = 1600  # their hero gets a slot only within this 2D distance of ours: a bot sees it through
 # GetNearbyHeroes, whose radius is capped at 1600, so replay inputs match what a bot can read (0: no cap)
-TOWER1_DMG_MAX = 131  # a tower with attack damage at most this is tier 1 (90; tier 2 172): no backdoor protection
 HLVL = True  # units' hlvl / bdp feed unit features 36 / 37 (absent columns read 0; meta.json input "HLVL")
 LABEL_MASKED = -2  # Yg of a step whose label is masked (the steps' lm column, set by dotaparse.clean_labels):
 # no type / cell / target loss; Yc is -1 there. The step still counts for the standing order.
@@ -87,7 +86,7 @@ class Sparse:
     def __init__(self, D, history: str = "click"):
         D = read(D) if isinstance(D, (str, Path)) else D
         self.history = history  # "click" or "events": how the standing order is derived (convert.light_batch)
-        self.maxu, self.nf = MAXU, NF  # (whole.v6_sparse: consts.MAXU_V6, NF_V6)
+        self.maxu = MAXU_STORED  # unit slots, the rune spots included
         assert "act" in D["units"] and "dmg" in D["units"], "lane data with the attack stats"
         self.E = D["episodes"]
         self.T = max(e["steps"] for e in self.E)

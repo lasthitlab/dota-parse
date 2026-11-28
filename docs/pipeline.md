@@ -122,10 +122,10 @@ python -m dotaparse.build build OUT DIR... [--heroes Nevermore,Lina,...] [--excl
 - `--exclude` names a file of game ids to skip, one per line (datacheck's failures).
 - `$DOTAPARSE_GROUND` must name the ground-height grid ([inputs.md](inputs.md)).
 
-Every game gives two episodes, one per mid hero's side. With the default recipe (`DOTAPARSE_V6=1`) an episode covers
-true game time 0 to `UNTIL` from the horn, at one step per 0.1 s. A game is left out, and counted in
-`skipped_games.json`, when it is in the exclude list (`excluded`), its frame clock does not rise strictly
-(`clock`), or its first frame cannot be the horn (`horn_origin`).
+Every game gives two episodes, one per mid hero's side. An episode covers the whole game: true game time 0 to
+`UNTIL` from the horn, at one step per 0.1 s. A game is left out, and counted in `skipped_games.json`, when it is in
+the exclude list (`excluded`), its frame clock does not rise strictly (`clock`), or its first frame cannot be the horn
+(`horn_origin`).
 
 Matches are split by the sha1 of their id. A tenth go to `test` (fold -1) and the rest to `train` with folds 0-3.
 Both sides of a match share the split. The build writes `OUT/train` and `OUT/test`, each with the tables in
@@ -197,21 +197,21 @@ to the system when the step ends:
    goes to chunk `i % k`. Each chunk gets an input directory `in/cK` (its manifest and symlinks to the raw files).
 3. For each chunk:
    - build `out/cK` (`train/` and `test/`);
-   - tar it and convert it into the shard `out7/cK` (`convert shard` with the chunk's manifest, so `ep_meta` is
+   - tar it and convert it into the shard `shards/cK` (`convert shard` with the chunk's manifest, so `ep_meta` is
      written);
    - unless the shard is empty, run `attacks games` on the chunk's raw lane files and `attacks merge` into
-     `out7/cK/attacks.parquet`. A non-empty shard with no attacks rows is an error.
+     `shards/cK/attacks.parquet`. A non-empty shard with no attacks rows is an error.
 4. It removes `in/`.
 
 The script then writes three files:
 
 | file | content |
 |---|---|
-| `OUT/NAME.built7.tar` | `out/`: every chunk's built directory (`cK/train`, `cK/test`) |
-| `OUT/NAME.shard7.tar` | `out7/`: every chunk's shard (`cK/`) |
-| `OUT/NAME.json` | `{"fail": {game id: [checks]}, "towers", "until", "out": the build's summary lines, "shard7": per chunk {"c", "G", "rows": row counts of kills / vecs / attacks / items, "attacks_stats", "s"} or {"c", "empty": true}}` |
+| `OUT/NAME.built.tar` | `out/`: every chunk's built directory (`cK/train`, `cK/test`) |
+| `OUT/NAME.shards.tar` | `shards/`: every chunk's shard (`cK/`) |
+| `OUT/NAME.json` | `{"fail": {game id: [checks]}, "towers", "until", "out": the build's summary lines, "shards": per chunk {"c", "G", "rows": row counts of kills / vecs / attacks / items, "attacks_stats", "s"} or {"c", "empty": true}}` |
 
-`OUT/wNAME` (`raw/`, `out/`, `out7/`) is kept for inspection.
+`OUT/wNAME` (`raw/`, `out/`, `shards/`) is kept for inspection.
 
 ## 9. Merge
 
@@ -244,9 +244,6 @@ of the caller's environment). The defaults are the settings the published data u
 |---|---|---|---|
 | `until` | `DOTAPARSE_UNTIL` | `360` | Seconds of game time read by datacheck and the build |
 | `towers` | `DOTAPARSE_TOWERS` | `1` | The mid tier 1 and 2 towers as unit rows |
-| `horn` | `DOTAPARSE_HORN` | `1` | Episodes start at the horn (the game clock's zero) |
-| `v6` | `DOTAPARSE_V6` | `1` | The whole-game build: one episode per (match, side), the world-frame columns, fog memory, vitals, rune spots and kills. The conversion reads this build. With `0` the build writes 30 s windows instead. |
-| `min_share` | `DOTAPARSE_MIN_SHARE` | `0` | Windows only (`V6=0`): the share of steps a window needs. Unused by the whole-game build. |
 | `clean` | `DOTAPARSE_CLEAN` | `all` | The label-cleaning rules (below), comma-separated, or `all` |
 | `chunk` | (none) | `10` | Games per built chunk and shard |
 

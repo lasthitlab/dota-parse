@@ -7,8 +7,8 @@ system when the step ends):
 1. datacheck on every game; the games that fail a check are left out and listed in the result's "fail";
 2. the kept games in chunks of `chunk` (game i of the chunk count k goes to chunk i % k), each chunk built into
    out/cK (dotaparse.build: train/ and test/ directories, see docs/built-tables.md);
-3. each chunk converted into the shard out7/cK (dotaparse.convert shard; ep_meta from the chunk's manifest), then its
-   attack labels (dotaparse.attacks games + merge -> out7/cK/attacks.parquet).
+3. each chunk converted into the shard shards/cK (dotaparse.convert shard; ep_meta from the chunk's manifest), then its
+   attack labels (dotaparse.attacks games + merge -> shards/cK/attacks.parquet).
 
 The shards of all packs are merged later with `python -m dotaparse.convert merge`.
 """
@@ -33,16 +33,12 @@ class Recipe:
     """The builder settings (environment of the build steps). The defaults are the settings the published data uses."""
     until: str = "360"        # seconds of game read by datacheck and the build
     towers: str = "1"         # the mid tier 1 and 2 towers as unit rows
-    horn: str = "1"           # episodes start at the horn (the game clock's zero)
-    v6: str = "1"             # the whole-game build the conversion reads
-    min_share: str = "0"      # (lane windows only; unused by the whole-game build)
     clean: str = "all"        # the label-cleaning rules (dotaparse.clean_labels)
     chunk: int = 10           # games per built chunk / shard
 
     def env(self) -> dict[str, str]:
         """os.environ plus these settings, for the build steps' processes."""
-        return {**os.environ, "DOTAPARSE_UNTIL": self.until, "DOTAPARSE_TOWERS": self.towers, "DOTAPARSE_HORN": self.horn,
-                "DOTAPARSE_V6": self.v6, "DOTAPARSE_MIN_SHARE": self.min_share, "DOTAPARSE_CLEAN": self.clean}
+        return {**os.environ, "DOTAPARSE_UNTIL": self.until, "DOTAPARSE_TOWERS": self.towers, "DOTAPARSE_CLEAN": self.clean}
 
 
 def _run(args: list[str], what: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -58,7 +54,7 @@ def _run(args: list[str], what: str, env: dict | None = None) -> subprocess.Comp
 
 
 def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe()) -> dict:
-    """A pack's games (raw parse files in d/raw) -> d/out/cK built chunks and d/out7/cK shards.
+    """A pack's games (raw parse files in d/raw) -> d/out/cK built chunks and d/shards/cK shards.
 
     Args:
         d: the pack's work directory; d/raw holds the raw files of every game in recs.
@@ -68,7 +64,7 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe()) -> dict
 
     Returns:
         {"fail": {game id: [failed checks]}, "towers", "until", "out": the build's per-split summary lines,
-         "shard7": one dict per chunk (games, label table row counts, attack-match stats)}.
+         "shards": one dict per chunk (games, label table row counts, attack-match stats)}.
 
     Raises:
         RuntimeError: a step's process failed, or datacheck reported a pack-level failure (duplicate, missing or extra
@@ -95,13 +91,13 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe()) -> dict
                 (c / f"{x['id']}{s_}").symlink_to(raw / f"{x['id']}{s_}")
         r = _run(["dotaparse.build", "build", str(d / "out" / f"c{k}"), str(c)], f"{d.name}/c{k}", env)
         outs += [x for x in r.stdout.splitlines() if x.startswith(("train:", "test:"))]
-        shards.append(shard7(d, k, c, f"{rel}/c{k}", env))
+        shards.append(shard_chunk(d, k, c, f"{rel}/c{k}", env))
     shutil.rmtree(d / "in", ignore_errors=True)
-    return {"fail": fail, "towers": recipe.towers, "until": recipe.until, "out": outs, "shard7": shards}
+    return {"fail": fail, "towers": recipe.towers, "until": recipe.until, "out": outs, "shards": shards}
 
 
-def shard7(d: Path, k: int, c: Path, prefix: str, env: dict) -> dict:
-    """Chunk k's built directory d/out/cK -> the conversion shard d/out7/cK and its attacks.parquet.
+def shard_chunk(d: Path, k: int, c: Path, prefix: str, env: dict) -> dict:
+    """Chunk k's built directory d/out/cK -> the conversion shard d/shards/cK and its attacks.parquet.
 
     Args:
         d: the pack's work directory.
@@ -117,8 +113,8 @@ def shard7(d: Path, k: int, c: Path, prefix: str, env: dict) -> dict:
     Raises:
         RuntimeError: a step's process failed, or the shard got no attacks rows.
     """
-    s = d / "out7" / f"c{k}"; s.parent.mkdir(parents=True, exist_ok=True); t0 = time.time()
-    with tempfile.TemporaryDirectory(prefix=f"s7c{k}_", dir=d) as td:
+    s = d / "shards" / f"c{k}"; s.parent.mkdir(parents=True, exist_ok=True); t0 = time.time()
+    with tempfile.TemporaryDirectory(prefix=f"shard_c{k}_", dir=d) as td:
         subprocess.run(["tar", "-C", str(d / "out" / f"c{k}"), "-cf", f"{td}/c.tar", "."], check=True)
         _run(["dotaparse.convert", "shard", "--out", str(s), "--tmp", td, "--manifest", str(c / "manifest"), f"{prefix}={td}/c.tar"],
              f"{d.name}/c{k}", env)

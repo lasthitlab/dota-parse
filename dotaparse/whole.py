@@ -13,46 +13,30 @@ a token; it only supplies the previous-step values of the delta features. A bloc
 Per game rather than per block: the standing order (computed over the whole game, in both frames: h's HCOLS in the
 lane frame, w* in the world frame) and the labels and per-step counts (SMALL, in small_lane.npz / small_world.npz).
 
-This module has the layout (TABLES6, SMALL), the block cut (offset, starts, blocks), the world-frame view of a
+This module has the layout (TABLES, SMALL), the block cut (offset, starts, blocks), the world-frame view of a
 directory's tables, and the meta.json additions; dotaparse.convert does the encoding.
 """
 from __future__ import annotations
 
 import hashlib
-from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
 
-from dotaparse.traj import HCOLS, TABLES, UCOLS, GCOLS
-from dotaparse import consts
+from dotaparse.traj import ACOLS, GCOLS, HCOLS, MCOLS, UCOLS
 
 BLOCK = 300  # a block's steps (plus the leading repeated step)
 LOSS = 300   # a crop's loss steps
-V6 = 1       # the conversion's version (meta.json input "v6")
-V6U = ("wx", "wy", "wfx", "wfy", "wsx", "wsy", "fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")  # build.V6_UCOLS
-# the whole-game tables: u with the world-frame / fog / vitals / rune columns, g with the world ground ring, the time of
-# day and their hero alive, h with both frames' standing order
-TABLES6 = {"u": (("ent",), UCOLS + V6U), "m": TABLES["m"], "a": TABLES["a"],
-           "g": ((), GCOLS + tuple(f"w{i}" for i in range(32)) + ("tod", "alive")),
-           "h": ((), HCOLS + tuple("w" + c for c in HCOLS))}
+LAYOUT_VERSION = 1  # the stored layout's version (meta.json input "layout_version")
+WHOLE_UCOLS = ("wx", "wy", "wfx", "wfy", "wsx", "wsy", "fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")  # build.WHOLE_UCOLS
+# table -> (key columns, value columns): u the units with the world-frame / fog / vitals / rune columns, m the modifiers
+# (key ut: their unit's track index in the episode, -1 none), a the abilities, g the globals with the world ground
+# ring, the time of day and their hero alive, h both frames' standing order
+TABLES = {"u": (("ent",), UCOLS + WHOLE_UCOLS), "m": (("ut", "mod"), MCOLS), "a": (("who", "slot"), ACOLS),
+          "g": ((), GCOLS + tuple(f"w{i}" for i in range(32)) + ("tod", "alive")),
+          "h": ((), HCOLS + tuple("w" + c for c in HCOLS))}
 # small_lane.npz / small_world.npz, per game [G, Tg]: M Yt Yg Yc V cp Ys Yu Yq, then the per-step token counts NATS NMPS NATHS
 SMALL = ("M", "Yt", "Yg", "Yc", "V", "cp", "Ys", "Yu", "Yq", "NATS", "NMPS", "NATHS")
-
-
-@contextmanager
-def v6_sparse():
-    """A context in which expand.Sparse uses the whole-game slots and features (consts.MAXU_V6, NF_V6).
-
-    The rune spots take slots too, so the labels' target slots are the whole-game ones.
-    """
-    from dotaparse import expand
-    old = expand.MAXU, expand.NF
-    expand.MAXU, expand.NF = consts.MAXU_V6, consts.NF_V6
-    try:
-        yield
-    finally:
-        expand.MAXU, expand.NF = old
 
 
 def world(D: dict) -> dict:
@@ -146,5 +130,5 @@ def hist_join(hl, hw) -> dict:
 
 
 def whole_meta(meta: dict) -> dict:
-    """traj.input_meta's record plus the layout version ("v6") and whole_md5, this file's md5 (informational)."""
-    return {**meta, "v6": V6, "whole_md5": hashlib.md5(Path(__file__).read_bytes()).hexdigest()}
+    """traj.input_meta's record plus the layout version ("layout_version") and whole_md5, this file's md5 (informational)."""
+    return {**meta, "layout_version": LAYOUT_VERSION, "whole_md5": hashlib.md5(Path(__file__).read_bytes()).hexdigest()}

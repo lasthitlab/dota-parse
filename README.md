@@ -131,11 +131,11 @@ cat > mypack.json <<'EOF'
 {"games": [{"id": 1234, "build": 6987, "pair": {"2": "Nevermore", "3": "Lina"}}]}
 EOF
 
-# 3. datacheck, build, convert shard and attacks: out/mypack.built7.tar, out/mypack.shard7.tar, out/mypack.json
+# 3. datacheck, build, convert shard and attacks: out/mypack.built.tar, out/mypack.shards.tar, out/mypack.json
 uv run python scripts/build_pack.py mypack.parse.tar mypack.json out
 
 # 4. merge the shards of every pack into one conversion
-mkdir -p shards/mypack && tar -C shards/mypack -xf out/mypack.shard7.tar
+mkdir -p shards/mypack && tar -C shards/mypack -xf out/mypack.shards.tar
 uv run python -m dotaparse.convert merge --out conv shards/mypack/c*
 ```
 

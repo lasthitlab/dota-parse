@@ -1,16 +1,16 @@
 """Modifier tokens, ability tokens and cast labels from a built directory's mods / abil / casts tables.
 
-V3 reads mods.parquet (each unit's modifiers per step), abil.parquet (the 12 ability rows per step: our slots 0-5,
+Tokens reads mods.parquet (each unit's modifiers per step), abil.parquet (the 12 ability rows per step: our slots 0-5,
 theirs 0-5 when seen) and casts.parquet (ability clicks) of one or more datasets, with the same episode numbering as the units
 (the datasets in order, each one's episodes after the last's). Its lookups join on the unit slots that the label pass
 picked (Sparse.last_ent: each slot's unit ent), so the modifiers and cast targets follow the slot order:
 
-    v = V3(dirs, T)
+    v = Tokens(dirs, T)
     MI, MR, MS = v.mods(ids, ENT)      # [B, T, MAXU, KMOD] int16: vocab id (0 none), remaining (0.1 s, -1 permanent), stacks
     A, AI, AM = v.abil(ids)            # [B, T, NA, KA] float16, [B, T, NA] int32 ability id, [B, T, NA] bool present
     Ys, Yu, Yq = v.labels(ids, ENT, Yt, AM)   # [B, T] int32: our slot (-1 none), unit token (-1), move cell (-1)
 
-The conversion uses V3 for the cast labels (Ys, Yu, Yq) and the per-step token counts; dotabc derives the model's
+The conversion uses Tokens for the cast labels (Ys, Yu, Yq) and the per-step token counts; dotabc derives the model's
 modifier and ability arrays itself from the stored streams. The module-level KV and subset state below is what
 meta.json's `input` records: this package never fills it, so a conversion stores every modifier and no static KV value
 (mod_keep and kv_md5 null), and dotabc applies the modifier subset and the per-build KV values at load time.
@@ -67,7 +67,7 @@ KV_DEVICE = True
 
 
 def a_cols() -> int:
-    """A's column count as V3.abil gives it (meta.json input "a_cols")."""
+    """A's column count as Tokens.abil gives it (meta.json input "a_cols")."""
     return KA if KV_DEVICE else ka()
 
 
@@ -89,7 +89,7 @@ def _cell(dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
     return d * len(RADII) + r
 
 
-class V3:
+class Tokens:
     """One or more datasets' modifier, ability and cast rows, sorted for per-batch lookups.
 
     Args:

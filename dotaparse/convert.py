@@ -13,7 +13,7 @@ sidecar label tables, episodes.json and meta.json. Three commands write one:
 
 Per chunk of a directory's games (_convert_dir), each frame (lane, world) takes one label pass over the sorted units
 (light_batch: the slots, the order labels and the standing order, and only the two unit features change_points reads)
-and one tokens.V3 (the cast labels and token counts); encode_table then codes each table as tracks. The conversion
+and one tokens.Tokens (the cast labels and token counts); encode_table then codes each table as tracks. The conversion
 stores every modifier name and no static KV values (meta.json mod_keep and kv_md5 null): dotabc applies the modifier
 subset and the per-build KV values at load time.
 
@@ -41,7 +41,7 @@ import numpy as np
 from dotaparse import expand, traj, whole
 from dotaparse.vocab import KVS, kv_set  # noqa: F401 (KVS re-exported)
 from dotaparse.traj import _i16
-from dotaparse.whole import BLOCK, SMALL, TABLES6
+from dotaparse.whole import BLOCK, SMALL, TABLES
 
 # ---------------------------------------------------------------------------------------------------- the label pass and the encoder
 
@@ -198,21 +198,20 @@ def small_game(D, T: int, history: str):
         history: the standing-order mode ("events").
 
     Returns:
-        (small, H): small {name: [n, T]} for the names of whole.SMALL (M is [n, T, MAXU_V6]; NATS, NMPS, NATHS int16:
+        (small, H): small {name: [n, T]} for the names of whole.SMALL (M is [n, T, MAXU_STORED]; NATS, NMPS, NATHS int16:
         ability tokens, (unit, modifier) pairs, their ability tokens per step); H the standing-order rows
         [ep, step, la_t, cell, age, tgt] (la_t 0 none, else 1 + type).
     """
     from dotaparse import tokens
-    with whole.v6_sparse():
-        sp = expand.Sparse(D, history); sp.T = T; n = len(D["episodes"]); r = np.arange(n)
-        M, Yt, Yg, Yc, V, X1, X27 = light_batch(sp, r)
-        cp = change_points(Yt, Yc, Yg, np.ones_like(V), X1, X27)
-        V3_ = tokens.V3([D], T); AM = V3_.abil(r)[2]
-        Ys, Yu, Yq = V3_.labels(r, sp.last_ent, Yt, AM)[:3]
-        MI = V3_.mods(r, sp.last_ent)[0]
-    nat = np.bincount(V3_.ak, minlength=n * T)[:n * T].reshape(n, T).astype(np.int16)
+    sp = expand.Sparse(D, history); sp.T = T; n = len(D["episodes"]); r = np.arange(n)
+    M, Yt, Yg, Yc, V, X1, X27 = light_batch(sp, r)
+    cp = change_points(Yt, Yc, Yg, np.ones_like(V), X1, X27)
+    tk = tokens.Tokens([D], T); AM = tk.abil(r)[2]
+    Ys, Yu, Yq = tk.labels(r, sp.last_ent, Yt, AM)[:3]
+    MI = tk.mods(r, sp.last_ent)[0]
+    nat = np.bincount(tk.ak, minlength=n * T)[:n * T].reshape(n, T).astype(np.int16)
     nmp = (MI > 0).reshape(n, T, -1).sum(-1).astype(np.int16)
-    nath = np.bincount(V3_.ak[V3_.aslot >= tokens.NSLOT], minlength=n * T)[:n * T].reshape(n, T).astype(np.int16)
+    nath = np.bincount(tk.ak[tk.aslot >= tokens.NSLOT], minlength=n * T)[:n * T].reshape(n, T).astype(np.int16)
     b, st, la, t_, cell, age, tgt = sp.last_hist
     H = [b, st, np.where(la, 1 + t_, 0), np.where(la & (t_ == 1), cell, 0), np.where(la, age, 0), tgt]
     return dict(zip(SMALL, (M, Yt, Yg, Yc, V, cp, Ys, Yu, Yq, nat, nmp, nath))), H
@@ -315,7 +314,7 @@ def encode_tables(D, T: int, history: str = "events", spec=None, hist=None):
         D: the episodes' tables ("episodes", "units", "mods", "abil", "ground"), steps local to each episode.
         T: the episodes' step axis (BLOCK + 1); ability rows at steps >= T are dropped.
         history: unused here (the standing order comes in hist).
-        spec: the table layouts (whole.TABLES6).
+        spec: the table layouts (whole.TABLES).
         hist: the standing-order rows [ep, step, *spec["h"] columns].
 
     Returns:
@@ -374,7 +373,7 @@ def _convert_dir(arg):
         H = whole.hist_join(hl, hw)
         Db, bi = whole.blocks({**S_, "hist": H})
         hb = Db.pop("hist")
-        S = encode_tables(Db, BLOCK + 1, history, spec=TABLES6, hist=[hb["ep"], hb["step"], *(hb[c] for c in TABLES6["h"][1])])
+        S = encode_tables(Db, BLOCK + 1, history, spec=TABLES, hist=[hb["ep"], hb["step"], *(hb[c] for c in TABLES["h"][1])])
         out.append((S, bi, sl, sw))
     return out
 
@@ -399,7 +398,7 @@ def _write(out, dirs, workers: int, history: str = "events", chunk: int = 4):
         e_ = json.loads((Path(d) / "episodes.json").read_text()); base = len(G)
         G += [{**e, "ep": e["ep"] + base} for e in e_]; fi.append(np.full(len(e_), k, np.int32))
     Tg = max(e["steps"] for e in G)
-    files, dts, rows, cnts, sms, bis, pmax, nblk = {}, {}, {}, {k: [] for k in TABLES6}, {"lane": [], "world": []}, [], 8, 0
+    files, dts, rows, cnts, sms, bis, pmax, nblk = {}, {}, {}, {k: [] for k in TABLES}, {"lane": [], "world": []}, [], 8, 0
     with multiprocessing.get_context("fork").Pool(workers) as pool:
         for parts in pool.imap(_convert_dir, [(str(d), history, chunk) for d in dirs]):
             for S, bi, sl, sw in parts:
@@ -417,7 +416,7 @@ def _write(out, dirs, workers: int, history: str = "events", chunk: int = 4):
     assert len(bis) == len(G), (len(bis), len(G))
     for f in files.values():
         f.close()
-    for k in TABLES6:
+    for k in TABLES:
         np.save(out / f"{k}.cnt.npy", np.concatenate(cnts[k]))
     for fr, L in sms.items():
         np.savez(out / f"small_{fr}.npz", **{k: np.concatenate([x[k] for x in L]) for k in SMALL})
@@ -504,8 +503,8 @@ def shard(out, tars, tmp=None, history: str = "events", manifests=()):
         manifests: pack manifests giving each game's build (episode_meta); none: no ep_meta.
     """
     t0 = time.time(); out = Path(out)
-    with tempfile.TemporaryDirectory(prefix="v6shard_", dir=tmp) as td:
-        root = Path(td) / "v6conv"
+    with tempfile.TemporaryDirectory(prefix="shard_", dir=tmp) as td:
+        root = Path(td) / "conv"
         dirs = extract(tars, root)
         print(f"shard: {len(tars)} tars, {len(dirs)} directories extracted in {time.time() - t0:.1f} s", flush=True)
         if not dirs:  # (a tar of empty directories: an empty shard, the merge skips it)
@@ -597,7 +596,7 @@ def merge(out, shards):
                 with open(s / f"{nm}.bin", "rb") as g:
                     while (b := g.read(1 << 26)):
                         f.write(b)
-    for k in TABLES6:
+    for k in TABLES:
         np.save(out / f"{k}.cnt.npy", np.concatenate([np.load(s / f"{k}.cnt.npy") for s in shards]))
     G, fi, blk, nblk, nd = [], [], [], 0, 0
     for s, m in zip(shards, ms):
