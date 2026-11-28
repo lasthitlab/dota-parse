@@ -21,7 +21,7 @@ def side(tmp_path):
              m(4.5, 11, AURA, d=0.5, ca=8),                                 # another caster's: both stay
              m(0.0, 20, TIMED, d=2.0), m(1.0, 20, TIMED, d=2.0, ct=100.0, st=3),  # one instance updated (same ct)
              m(0.5, 30, "modifier_fountain_aura_buff"),
-             m(1.5, 30, "modifier_dark_carnival_balloon_thinker", a=0)]  # a removal under a placeholder name, by (e, ix)
+             m(1.5, 30, "?", a=0)]  # a removal without its addition's name, by (e, ix)
     p = tmp_path / "g.items.jsonl"; p.write_text("\n".join(lines) + "\n")
     return hero_mods.Side(p)
 
@@ -70,9 +70,9 @@ def test_instance_log(tmp_path):
     assert inst.stats == {"orb_fifo": 1, "removal": 1, "open": 2}
 
 
-@pytest.mark.parametrize("rm_name", ["modifier_dark_carnival_balloon_thinker", AURA, "?"])
+@pytest.mark.parametrize("rm_name", [AURA, "?"])
 def test_removal_name_ignored(tmp_path, rm_name):
-    """Older parses name every removal with a placeholder, newer ones with the addition's name: the same result."""
+    """A removal names its addition, or "?" when the parser has not seen it: the same result."""
     from dotaparse import item_obs
     p = tmp_path / "g.items.jsonl"
     p.write_text("\n".join([m(0.0, 3, AURA, d=0.5), m(0.0, 4, "modifier_tango_heal", d=16.0), m(2.0, 3, rm_name, a=0),

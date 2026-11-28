@@ -27,7 +27,7 @@ from dotaparse.traj import ACOLS, GCOLS, HCOLS, MCOLS, UCOLS
 
 BLOCK = 300  # a block's steps (plus the leading repeated step)
 LOSS = 300   # a crop's loss steps
-LAYOUT_VERSION = 1  # the stored layout's version (meta.json input "layout_version")
+LAYOUT_VERSION = 2  # the stored layout's version (meta.json input "layout_version"; 2: ground.parquet's mana alone)
 WHOLE_UCOLS = ("wx", "wy", "wfx", "wfy", "wsx", "wsy", "fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")  # build.WHOLE_UCOLS
 # table -> (key columns, value columns): u the units with the world-frame / fog / vitals / rune columns, m the modifiers
 # (key ut: their unit's track index in the episode, -1 none), a the abilities, g the globals with the world ground

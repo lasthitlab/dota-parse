@@ -325,9 +325,8 @@ team, slot 0-4, reliable gold, unreliable gold, total earned gold and net worth 
 ### w: tree state
 
 A 64-bit word of a team's tree bitset (`m_bWorldTreeState`), once a second, on change; the first time, all words:
-`{"k":"w","t","team","i","v"}` (word index, value). `v` is the signed 64-bit word (bit b of word i is tree bit 64 i + b). Parses made before
-this was fixed hold only the low 32 bits of each word (sign-extended) and miss the changes that touch only the high
-32 bits; nothing in this package reads `w` lines, rune sight reads the tree state directly.
+`{"k":"w","t","team","i","v"}` (word index, value). `v` is the signed 64-bit word (bit b of word i is tree bit 64 i + b).
+Nothing in this package reads `w` lines; rune sight reads the tree state directly.
 
 ### u: a rune appeared or went
 

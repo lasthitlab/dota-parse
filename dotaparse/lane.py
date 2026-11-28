@@ -19,7 +19,6 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
-ATTACK_ACTS = {1503, 1504, 1505}
 ORDER = {1: "move", 2: "move_to", 3: "attack_move", 4: "attack", 5: "cast_pos", 6: "cast_target", 8: "cast",
          10: "hold", 11: "learn", 15: "rune", 16: "buy", 21: "stop"}
 SOLO_RANGE, PROJ_WINDOW, MELEE_WINDOW = 1600, 1.2, 0.7

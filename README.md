@@ -192,7 +192,7 @@ Each manifest record needs `id`, `build` and `pair`. `build` must fall in one of
 │   │   whole.py, expand.py,
 │   │   tokens.py                   # Built tables -> conversion (track streams)
 │   ├── maps.py                     # The shipped map data of a game build
-│   └── consts.py, vocab.py         # Layout constants, vocabularies and attack values (from dotabc)
+│   └── vocab.py                    # Vocabularies and attack values (from dotabc)
 ├── scripts
 │   ├── parse.py                    # Parse local replays
 │   ├── build_pack.py               # Build and convert one pack

@@ -26,7 +26,7 @@ A swing's target X (HeroEvents.swing_target) is read from the first release afte
 next swing (at most SWING_MAX s later). For a ranged hero that is its 'p' projectile line (atk, src the hero); for a
 melee hero the 'ov' OUTGOING_DAMAGE (18) combat-log line from the hero's controlling player (the o lines' pl). Same-tick
 duplicates on one victim count once (DK's Wyrm's Wrath hits twice). A ranged hero's swing with no projectile was
-cancelled and stays unresolved. A parse without 'ov' lines leaves melee swings unresolved (counted as melee_no_ov).
+cancelled and stays unresolved.
 
 "Another order" (INTERRUPT) is any order of the hero that acts on the unit: moves, attacks, casts (toggles and autocast
 excluded), hold, stop, item drop / give / pick up, rune pickup, move to direction, patrol and move relative. Learning,
@@ -40,13 +40,15 @@ import os
 from collections import Counter
 from typing import Callable
 
+from dotabc.consts import ATTACK_ACTS
+
+from dotaparse.stepdata import STEP
+
 RULES = ("stophold", "rep", "amove", "implicit", "mask")
 INTERRUPT = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 21, 28, 29, 39})
-ATTACK_ACTS = (1503, 1504, 1505)
 OUTGOING_DAMAGE = 18
 IMPLICIT_GAP = 0.15  # s: a swing this soon after a move / stop / hold is not taken as self-acquired
 SWING_MAX = 1.0      # s: the longest time from a swing's start to its release
-STEP = 0.1
 
 
 def active(env: str | None = None) -> frozenset[str]:
@@ -81,10 +83,9 @@ class HeroEvents:
             one victim are dropped.
         ranged: the hero's attack capability from the game tables; None when unknown (then a projectile wins, else the
             damage line).
-        has_ov: whether the parse has 'ov' lines at all.
     """
 
-    def __init__(self, starts, shots, hits, ranged: bool | None, has_ov: bool):
+    def __init__(self, starts, shots, hits, ranged: bool | None):
         self.starts = sorted(starts)
         self.shots = sorted(shots); self.shot_t = [s[0] for s in self.shots]
         hs, seen = [], set()
@@ -93,7 +94,7 @@ class HeroEvents:
             if k not in seen:
                 seen.add(k); hs.append((t, v))
         self.hits = hs; self.hit_t = [h[0] for h in hs]
-        self.ranged, self.has_ov = ranged, has_ov
+        self.ranged = ranged
 
     @classmethod
     def of(cls, ev: dict, hero: int, ranged: bool | None = None) -> "HeroEvents":
@@ -109,13 +110,13 @@ class HeroEvents:
         Returns:
             The hero's HeroEvents.
         """
-        pls = Counter(o["pl"] for o in ev.get("o", ()) if hero in o["units"] and "pl" in o)
+        pls = Counter(o["pl"] for o in ev.get("o", ()) if hero in o["units"])
         ctrl = pls.most_common(1)[0][0] if pls else None
         ov = ev.get("ov", ())
         return cls([a["t"] for a in ev.get("a", ()) if a["e"] == hero and a["act"] in ATTACK_ACTS],
                    [(p["t"], p["tgt"]) for p in ev.get("p", ()) if p["src"] == hero and p["atk"]],
                    [(o["t"], o["tgt"]) for o in ov if o["ty"] == OUTGOING_DAMAGE and ctrl is not None and o["src"] == ctrl],
-                   ranged, bool(ov))
+                   ranged)
 
     def swing_target(self, i: int) -> tuple[int | None, str]:
         """The victim of swing i.
@@ -124,8 +125,8 @@ class HeroEvents:
             i: index into starts.
 
         Returns:
-            (X, "ranged" | "melee") when resolved, else (None, reason) with reason one of "ranged_no_shot",
-            "melee_no_ov", "melee_no_hit".
+            (X, "ranged" | "melee") when resolved, else (None, reason) with reason "ranged_no_shot" or
+            "melee_no_hit".
         """
         s = self.starts[i]
         end = min(self.starts[i + 1] if i + 1 < len(self.starts) else float("inf"), s + SWING_MAX)
@@ -134,8 +135,6 @@ class HeroEvents:
             return self.shots[j][1], "ranged"
         if self.ranged:
             return None, "ranged_no_shot"
-        if not self.has_ov:
-            return None, "melee_no_ov"
         j = bisect.bisect_left(self.hit_t, s)
         if j < len(self.hits) and self.hits[j][0] <= end:
             return self.hits[j][1], "melee"

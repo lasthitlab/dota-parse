@@ -18,7 +18,7 @@ dependencies = [
 test = ["pytest"]
 
 [tool.uv.sources]
-dotabc = { git = "https://github.com/lasthitlab/dota-bc-bot", rev = "9da7f3687b5e442bd573a0fe7c72440d7602a9fe" }
+dotabc = { git = "https://github.com/lasthitlab/dota-bc-bot", rev = "5685b3cbed34089b950b6e05fb49d926f6553a34" }
 
 [build-system]
 requires = ["hatchling"]

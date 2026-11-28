@@ -89,7 +89,7 @@ The per-pack steps work on a **pack**: a directory (or, for `scripts/build_pack.
 ## 4. Datacheck
 
 ```bash
-python -m dotaparse.datacheck pack MANIFEST DIR [ABIL_DIR] [--until 360]
+python -m dotaparse.datacheck pack MANIFEST DIR [--until 360]
 ```
 
 It prints one JSON line per game, `{"id", "fail": [check names], "m": {measurements}, "pair", "pack", ...}`, then a
@@ -115,7 +115,7 @@ non-empty pack-level `fail` as an error, not as a bad game.
 ## 5. Build
 
 ```bash
-python -m dotaparse.build build OUT DIR... [--heroes Nevermore,Lina,...] [--exclude FILE]
+python -m dotaparse.build build OUT DIR... [--heroes Invoker,QueenOfPain,...] [--exclude FILE]
 ```
 
 - `DIR` is a pack directory: a `manifest` file plus each game's three raw files.

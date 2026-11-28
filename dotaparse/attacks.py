@@ -36,6 +36,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from dotabc.consts import ATTACK_ACTS
 
 from dotaparse import build
 
@@ -56,7 +57,6 @@ class _Frames:
 
 
 COLS = ("ep", "s0", "s1", "att", "tgt", "how")  # attacks.parquet's columns
-ATTACK_ACTS = (1503, 1504, 1505)
 TICK = 1 / 30
 ATTACK_HOLD = 1.5   # s: an attack's target held at most this long after its start
 MELEE_R, MELEE_REACH = 350.0, 150.0
@@ -87,10 +87,10 @@ def read_lane(p: Path) -> dict:
             L["b"].append(json.loads(l))
         elif k == b'p",':
             r = json.loads(l)
-            if r.get("atk"): L["p"].append(r)
+            if r["atk"]: L["p"].append(r)
         elif k == b'd",':
             r = json.loads(l)
-            if r.get("type") == "DAMAGE" and r.get("inf") == "dota_unknown" and r["att"].startswith(HERO_PREFIX): L["d"].append(r)
+            if r["type"] == "DAMAGE" and r["inf"] == "dota_unknown" and r["att"].startswith(HERO_PREFIX): L["d"].append(r)
         elif l[:11] == b'{"k":"hero"':
             r = json.loads(l); L["hero"][r["ent"]] = r
     return L
@@ -109,9 +109,9 @@ def attacks(L: dict) -> tuple[list[tuple], dict]:
     F = L["f"]; ft = [f["t"] for f in F]; hteam = {e: h["team"] for e, h in L["hero"].items()}
     def frame_before(t): return F[max(bisect.bisect_right(ft, t + 1e-4) - 1, 0)]
     def units(f):  # ent -> (kind, team, x, y)
-        U = {c[0]: ("creep_" + c[2], c[1], c[3], c[4]) for c in f.get("c", [])}
-        for h in f.get("h", []): U[h[0]] = ("hero", hteam.get(h[0]), h[1], h[2])
-        for w in f.get("tw", []): U[w[0]] = ("tower", w[1], w[2], w[3])
+        U = {c[0]: ("creep_" + c[2], c[1], c[3], c[4]) for c in f["c"]}
+        for h in f["h"]: U[h[0]] = ("hero", hteam.get(h[0]), h[1], h[2])
+        for w in f["tw"]: U[w[0]] = ("tower", w[1], w[2], w[3])
         return U
     A = sorted(L["a"], key=lambda a: a["t"])
     a_start = np.array([a["t"] for a in A]); a_land = np.array([a["t"] + a["cp"] / max(a["rate"], 1e-3) for a in A]); a_ent = np.array([a["e"] for a in A], np.int64)
@@ -155,7 +155,7 @@ def attacks(L: dict) -> tuple[list[tuple], dict]:
     # nearest enemy unit in front (<= FRONT_DEG, <= FRONT_R)
     mel = {}
     for f in F:
-        for c in f.get("c", []):
+        for c in f["c"]:
             if c[2] == "m": mel[c[0]] = True
     got = {(round(float(a_start[j]), 4), int(a_ent[j])) for j in ai.values()}; nf = 0
     for j in range(len(A)):

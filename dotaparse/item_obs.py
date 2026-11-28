@@ -20,16 +20,16 @@ change.
 from __future__ import annotations
 
 import bisect
-import re
 from collections import defaultdict
 from pathlib import Path
 
-STEP, CONFIRM, MAIN = 0.1, 3.0, 6
+from dotabc.consts import EFFECTS
+
+from dotaparse.stepdata import STEP
+
+CONFIRM, MAIN = 3.0, 6
 SLOTS = 9  # 0-5 inventory, 6-8 backpack (the policy's inputs); the stash, TP and neutral slots are left out
 CAST_ORDERS = (5, 6, 7, 8)
-EFFECTS = {"item_tango": "modifier_tango_heal", "item_tango_single": "modifier_tango_heal", "item_flask": "modifier_flask_healing",
-           "item_clarity": "modifier_clarity_potion", "item_bottle": "modifier_bottle_regeneration"}
-T_RE = re.compile(rb'"t":(-?[0-9.]+)')
 
 
 class Sidecar:
@@ -38,8 +38,8 @@ class Sidecar:
     Attributes:
         slots: hero -> slot -> [(t, name, item entity or -1, charges, cooldown s)] in file order, slots 0..SLOTS-1.
         effects: hero -> effect modifier name -> [(t0, t1)]: each instance of the modifier, from its add to its end by
-            hero_mods.Instances' rule (its removal line matched by (e, ix), never by name, so old parses' placeholder
-            removal names work; a new instance in its slot; its duration once passed), sorted; t1 is 1e9 for one still
+            hero_mods.Instances' rule (its removal line matched by (e, ix), never by name; a new instance in its slot; its
+            duration once passed), sorted; t1 is 1e9 for one still
             on at the end of the parse.
         mm: hero -> [(t, max mana)].
     """

@@ -109,7 +109,7 @@ One row per labelled step. A step with no row is a no-op.
 | `ep` | int32 | Episode |
 | `step` | uint16 | Step |
 | `type` | uint8 | 1 move (move, move-to and attack-move count as move), 2 attack, 3 hold, 4 cast, 5 stop |
-| `tgt` | int16 | An attack's target (ent code; a rune pickup is an attack on the spot's code). A cast's raze index 0-2, -1 another ability. |
+| `tgt` | int16 | An attack's target (ent code; a rune pickup is an attack on the spot's code); -1 on a cast. |
 | `px py` | int16 | A move's destination, lane frame |
 | `n` | uint8 | The orders in the step |
 | `wpx wpy` | int16 | The click's world point |
@@ -146,7 +146,7 @@ One row per step.
 | `ep` | int32 | Episode |
 | `step` | uint16 | Step |
 | `g0..g31` | int16 | The ground height around our hero, lane frame. Sample `2k + j` lies at radius 200 (`j` 0) or 400 (`j` 1), in direction `k x 22.5` degrees from `along` toward `across`. Each reads the nearest cell of the ground grid ([inputs.md](inputs.md)). |
-| `mana cd1 cd2 cd3 learned` | int16 | Legacy Shadow Fiend raze columns kept for the layout (our mana, each raze's cooldown left in 0.01 s, razes learnt) |
+| `mana` | int16 | Our hero's mana |
 | `w0..w31` | int16 | The same ground ring in world axes (direction from `+x` toward `+y`) |
 | `tod` | int16 | Time of day x 10000 |
 | `alive` | uint8 | Their hero alive |
@@ -247,7 +247,7 @@ but no stream reads it.
 - **Order.** By creation time, then `ix`.
 - **Which instances are alive** (`hero_mods.Instances`). An instance is the sidecar's add on (`e`, `ix`) with one
   creation time `ct`; an add with the same name and `ct` updates it. It ends at the first of: its removal line (matched
-  by `e` and `ix`, never by name: older parses wrote a placeholder name on every removal); a new instance in the same
+  by `e` and `ix`, never by name: a removal carries its addition's name, or `?`); a new instance in the same
   (`e`, `ix`); for Invoker's orbs, the creation of the third newer orb on the unit (the game keeps the 3 newest; some orb
   removals are missing); for a timed modifier of at most 1 s (an aura's effect, refreshed without a line), a new
   instance of the same name from the same caster on the unit; for a timed modifier over 1 s, its duration. mods.parquet
@@ -278,8 +278,7 @@ A span starts at the first step whose frame shows the change.
 `item_bottle` `modifier_bottle_regeneration`. Each instance of the modifier on our hero (the Items sidecar's `m` lines)
 lasts from its add to the first of:
 
-- its removal line, matched by `(e, ix)` and never by name (parses before the removal lines were named carry a
-  placeholder name on every removal, and build the same);
+- its removal line, matched by `(e, ix)` and never by name (a removal carries its addition's name, or `?`);
 - an add of another instance at the same `(e, ix)`;
 - its duration `d` past its creation time, the rule of mods.parquet (a few removal lines are missing).
 
@@ -379,7 +378,7 @@ dedupes them is up to it. For analysis; the conversion copies it but no stream r
 | `chosen` | uint8 | 1 exactly for the rows that are their step's steps.parquet label |
 | `cast` | uint8 | 1 exactly for the clicks that have a casts.parquet row |
 | `type` | uint8 | The label type, steps.parquet's classes (1 move, 2 attack, 3 hold, 4 cast, 5 stop); 0 for an order with no label type (`fate` 5), a move without a destination (`fate` 6) and the clicks with no step |
-| `tgt` | int16 | As steps.`tgt`: an attack's target (ent code, a power-rune spot `-20 + k`), a cast's raze index 0-2, else -1 |
+| `tgt` | int16 | As steps.`tgt`: an attack's target (ent code, a power-rune spot `-20 + k`), else -1 |
 | `px py` | int16 | As steps: a move's destination, lane frame (0 0 otherwise) |
 | `wpx wpy` | int16 | As steps: the move's world point |
 | `lm` | uint8 | As steps.`lm` (the `mask` rule) |
@@ -480,7 +479,7 @@ What goes into the streams:
 - **u: units.** The unit columns from `kind` to `bdp` and the whole-game columns (41), keyed by `ent`. `tgt` is not stored.
 - **m: modifiers.** `rem st`, keyed by the unit's track and `mod`.
 - **a: abilities.** The 11 state columns, keyed by `who` and `slot`.
-- **g: globals.** The ground, raze and whole-game ground columns (71).
+- **g: globals.** The ground ring, our mana and the whole-game ground columns (67).
 - **h: standing order.** In both frames (8 columns): the previous label's type, its move cell from this step's hero,
   the steps since it changed, the attack target. It is stored per step rather than derived by the reader.
 
@@ -492,12 +491,12 @@ per-build KV values at load time.
 
 | field | meaning |
 |---|---|
-| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `history` (`"events"`), `self_mask`, `mod_keep` (null), `mod_kinds`, `mod_kind_md5`, `kv_md5` (null), `kv_device`, `a_cols`, `RNGB`, `HLVL`, `THEM_R`, `STEP_COUNTS`, `src_md5`, `producer`, `layout_version` (1), `whole_md5` |
+| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `src_md5`, `producer`, `layout_version` (2), `whole_md5` |
 | `T`, `Tg`, `E`, `G`, `pmax`, `files`, `bytes` | Block length (301), the longest game, blocks, games, the most unit rows in a step (rounded up to 8), stream file shapes, total stream bytes |
 | `dirs` | The source directories, indexed by `fi.npy` |
 | `ep_meta` | `{"cols": ["match", "build", "kvs"], "rows": [...]}`, one row per game: the server build and its static KV set (`A` or `B`, `dotaparse.convert.KVS`) |
 
-`input.src_md5` (the md5s of `expand.py`, `tokens.py`, `consts.py` and `traj.py`) and `input.whole_md5` (the md5 of
+`input.src_md5` (the md5s of `expand.py`, `tokens.py` and `traj.py`) and `input.whole_md5` (the md5 of
 `whole.py`) identify this package's sources. They are informational: dotabc does not check them. The merge does
 require every shard to have the same `input` apart from `episodes_md5`, so shards converted by different code do not
 merge.

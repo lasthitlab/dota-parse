@@ -13,10 +13,10 @@ that turns cleaned orders into step labels (step_rows), and read(), which loads 
                   (a hero: visible to the other team; other rows 1), fx fy (facing in the lane frame x 100)
   steps.parquet   a row per step that has a label (the rest are no-ops): ep, step, type (1 move, 2 attack, 3 hold,
                   4 cast, 5 stop; move_to and attack_move count as move), tgt (an attack's target entity index, -2
-                  their hero, -1 unresolved; a cast's raze index 0-2, -1 another ability), px py (a move's
+                  their hero, -1 unresolved; -1 on a cast), px py (a move's
                   destination, lane frame), n (the orders in the step)
   ground.parquet  a row per step: ep, step, g0..g31 (the ground height at 16 directions x 200 and 400 units around
-                  our hero), then RAZE_COLS
+                  our hero), mana (our hero's mana)
   episodes.json   one record per episode
 
 Two orders in one step: the later one is the step's label, because it is what stands after the step. Moving it to the
@@ -28,10 +28,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Iterator
-
-import numpy as np
-
-from dotaparse.consts import NRAZE, RAZE_CD
 
 STEP = 0.1  # s between steps
 KIND = {"m": 2, "r": 3, "s": 4}
@@ -45,10 +41,8 @@ FATE = {"label": 0, "overwritten": 1, "attack_rep": 2, "windup": 3, "clean_rep":
         "inserted": 10}  # (labels_all.parquet only: an attack label the cleaning inserted, not a click)
 UNIT_COLS = ("ep", "step", "ent", "kind", "side", "x", "y", "z", "hp", "health", "tgt", "seen", "fx", "fy")
 NGROUND = 32  # the ground around our hero: 16 directions x (200, 400)
-GROUND_COLS = ("ep", "step") + tuple(f"g{i}" for i in range(NGROUND))
-STEP_COLS = ("ep", "step", "type", "tgt", "px", "py", "n")  # a cast's tgt: its raze (0-2, consts.RAZE_NAMES), -1 another
-RAZE_COLS = ("mana", "cd1", "cd2", "cd3", "learned")  # ground.parquet's, after GROUND_COLS: our mana, each Shadow Fiend
-# raze's cooldown left in 0.01 s, razes learnt. Legacy columns kept for the layout (consts.RAZE's globals; 0 for other heroes)
+GROUND_COLS = ("ep", "step") + tuple(f"g{i}" for i in range(NGROUND)) + ("mana",)
+STEP_COLS = ("ep", "step", "type", "tgt", "px", "py", "n")
 
 
 def schemas():
@@ -61,7 +55,8 @@ def schemas():
     u = pa.schema([("ep", pa.int32()), ("step", pa.uint16()), ("ent", pa.int16()), ("kind", pa.uint8()), ("side", pa.uint8()),
                    ("x", pa.int16()), ("y", pa.int16()), ("z", pa.int16()), ("hp", pa.uint8()), ("health", pa.uint16()),
                    ("tgt", pa.int16()), ("seen", pa.uint8()), ("fx", pa.int8()), ("fy", pa.int8())])
-    g = pa.schema([("ep", pa.int32()), ("step", pa.uint16())] + [(f"g{i}", pa.int16()) for i in range(NGROUND)])
+    g = pa.schema([("ep", pa.int32()), ("step", pa.uint16())] + [(f"g{i}", pa.int16()) for i in range(NGROUND)]
+                  + [("mana", pa.int16())])
     s = pa.schema([("ep", pa.int32()), ("step", pa.uint16()), ("type", pa.uint8()), ("tgt", pa.int16()), ("px", pa.int16()),
                    ("py", pa.int16()), ("n", pa.uint8())])
     return u, s, g
@@ -86,7 +81,7 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
     Args:
         ep: the episode index.
         trace: {"frames": [{"creeps": [{"ent", "ref"}]}]}, used to resolve an attack target given by creep "ref".
-        orders: the cleaned orders (dicts with "dt", "order" and optionally "pos", "target_ent", "target", "raze",
+        orders: the cleaned orders (dicts with "dt", "order" and optionally "pos", "target_ent", "target",
             "lm"), in any order.
         n_steps: the episode's steps.
         mask: add a last column lm, the label order's "lm" (dotaparse.clean_labels: 1 means no type, cell or target
@@ -133,8 +128,6 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
                     f_[cid] = FATE["no_pos"]
                 continue
             px, py = i16(o["pos"][0]), i16(o["pos"][1])
-        if ty == 4:
-            tgt = int(o.get("raze", -1))
         per_step[step] = per_step.get(step, 0) + 1
         prev = won.get(step)
         if prev is not None:
@@ -166,20 +159,5 @@ def read(out: Path) -> dict[str, Any]:
          "units": cols(pq.read_table(out / "units.parquet")), "steps": pq.read_table(out / "steps.parquet").to_pydict()}
     if (out / "ground.parquet").exists():
         d["ground"] = cols(pq.read_table(out / "ground.parquet"))
-    n = len(d["units"]["ep"])
-    for c in ("fx", "fy"):  # older datasets: no facing
-        d["units"].setdefault(c, np.zeros(n, np.int8))
     return d
 
-
-def raze_globals(Gr) -> np.ndarray:
-    """The ground table's RAZE_COLS as the legacy raze globals (consts.RAZE), as build and expand use them.
-
-    Args:
-        Gr: the ground table's columns (a mapping with cd1..cd3, mana and learned).
-
-    Returns:
-        float32 [n, NRAZE + 2]: each raze's cooldown left / RAZE_CD, mana / 1000, learned.
-    """
-    cd = np.column_stack([np.asarray(Gr[f"cd{k + 1}"], np.float32) / 100 / RAZE_CD for k in range(NRAZE)])
-    return np.column_stack([cd, np.asarray(Gr["mana"], np.float32) / 1000, np.asarray(Gr["learned"], np.float32)])

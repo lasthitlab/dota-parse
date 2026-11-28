@@ -14,8 +14,8 @@ sidecar label tables, episodes.json and meta.json. Three commands write one:
 Per chunk of a directory's games (_convert_dir), each frame (lane, world) takes one label pass over the sorted units
 (light_batch: the slots, the order labels and the standing order, and only the two unit features change_points reads)
 and one tokens.Tokens (the cast labels and token counts); encode_table then codes each table as tracks. The conversion
-stores every modifier name and no static KV values (meta.json mod_keep and kv_md5 null): dotabc applies the modifier
-subset and the per-build KV values at load time.
+stores every modifier name and no static KV values: dotabc applies the modifier subset and the per-build KV values at
+load time.
 
     python -m dotaparse.convert convert DIR.. --out OUT [--workers N]
     python -m dotaparse.convert shard --out SHARD [--tmp DIR] [--manifest M ..] PREFIX=TAR..
@@ -50,8 +50,8 @@ def light_batch(sp, eps):
 
     Each step's units get slots: our hero 0, their hero 1 (within expand.THEM_R), then the rune spots (kind 6, by ent),
     then the other units nearest first, at most sp.maxu. The labels are the step's order (type, attack target slot, move cell; masked steps
-    get expand.LABEL_MASKED). The standing order is the previous label (history "click") or the last labelled step
-    ("events"), with its move cell from this step's hero and the steps since it changed.
+    get expand.LABEL_MASKED). The standing order is the last labelled step, with its move cell from this step's hero and
+    the steps since it changed.
 
     Args:
         sp: an expand.Sparse (sp.T the step axis).
@@ -66,7 +66,7 @@ def light_batch(sp, eps):
     Raises:
         ValueError: the episodes have no unit rows.
     """
-    from dotaparse.expand import cells, lookup, NO_ENT, RADII
+    from dotaparse.expand import cells, lookup, NO_ENT
     eps = np.asarray(eps); B, T = len(eps), sp.T; MAXU = sp.maxu
     X1 = np.zeros((B, T, MAXU), np.float32); X27 = np.zeros((B, T, MAXU), np.float32); M = np.zeros((B, T, MAXU), bool)
     Yt = np.zeros((B, T), np.int32); Yg = np.full((B, T), -1, np.int32); Yc = np.full((B, T), -1, np.int32); V = np.zeros((B, T), bool)
@@ -99,9 +99,6 @@ def light_batch(sp, eps):
     rank = np.empty(n, np.int64); rank[o] = np.arange(n) - gstart[gid[o]]
     keep = valid[gid] & (pri < 9) & (rank < MAXU)
     vg = np.flatnonzero(valid)
-    prev_g = np.full(ng, -1)
-    same_ep = np.r_[False, g_b[vg][1:] == g_b[vg][:-1]]
-    prev_g[vg[same_ep]] = vg[:-1][same_ep[1:]]
     qr = np.flatnonzero(keep)
     gkey_ = eps[g_b].astype(np.int64) * 65536 + g_s
     li = np.where(valid, lookup(sp.S_key, gkey_), -1)
@@ -111,31 +108,21 @@ def light_batch(sp, eps):
     llm = pick("lm", np.int64) if "lm" in sp.S else None  # (the label mask of dotaparse.clean_labels: LABEL_MASKED)
     ghx, ghy = x[hr], y[hr]
     os_ = sp.os[eps][g_b]
-    pv = prev_g; pok = pv >= 0; pvv = np.maximum(pv, 0)
     cell_now = cells(lpx - ghx, lpy - ghy)
+    ep_v = g_b[vg]; lab_v = has[vg]; iv = np.arange(len(vg))
+    run = np.maximum.accumulate(np.where(lab_v, iv, -1)) if len(vg) else iv
+    before = np.r_[-1, run[:-1]] if len(vg) else iv
+    okb = (before >= 0) & (ep_v[np.maximum(before, 0)] == ep_v)
+    li = np.flatnonzero(lab_v); lg = vg[li]
+    prev_l = np.r_[-1, li[:-1]] if len(li) else li
+    same_l = (prev_l >= 0) & (ep_v[np.maximum(prev_l, 0)] == ep_v[li]) & (lt[vg[np.maximum(prev_l, 0)]] == lt[lg]) & (
+        (lt[lg] != 2) | (ltg[vg[np.maximum(prev_l, 0)]] == ltg[lg]))
+    acc_l = np.maximum.accumulate(np.where(~same_l, np.arange(len(li)), 0)) if len(li) else li
+    change = np.zeros(ng, np.int64); change[lg] = g_s[lg[acc_l]] if len(li) else 0
+    pv = np.full(ng, -1); pv[vg[okb]] = vg[before[okb]]
+    pok = pv >= 0; pvv = np.maximum(pv, 0)
     cell_prev_here = cells(lpx[pvv] - ghx, lpy[pvv] - ghy)
-    same = valid & pok & (g_s[pvv] == g_s - 1) & has[pvv] & has & (lt[pvv] == lt) & np.where(
-        lt == 1, cell_now // len(RADII) == cell_prev_here // len(RADII), np.where(lt == 2, ltg == ltg[pvv], True))
-    sv = same[vg]; iv = np.arange(len(vg))
-    first_v = np.r_[True, g_b[vg][1:] != g_b[vg][:-1]]
-    acc = np.maximum.accumulate(np.where(first_v | ~sv, iv, 0)) if len(vg) else iv
-    change = np.zeros(ng, np.int64); change[vg] = g_s[vg][acc]
-    la = valid & pok & (g_s[pvv] == g_s - 1) & (g_s - 1 >= os_) & has[pvv]
-    if sp.history == "events":
-        ep_v = g_b[vg]; lab_v = has[vg]; iv = np.arange(len(vg))
-        run = np.maximum.accumulate(np.where(lab_v, iv, -1)) if len(vg) else iv
-        before = np.r_[-1, run[:-1]] if len(vg) else iv
-        okb = (before >= 0) & (ep_v[np.maximum(before, 0)] == ep_v)
-        li = np.flatnonzero(lab_v); lg = vg[li]
-        prev_l = np.r_[-1, li[:-1]] if len(li) else li
-        same_l = (prev_l >= 0) & (ep_v[np.maximum(prev_l, 0)] == ep_v[li]) & (lt[vg[np.maximum(prev_l, 0)]] == lt[lg]) & (
-            (lt[lg] != 2) | (ltg[vg[np.maximum(prev_l, 0)]] == ltg[lg]))
-        acc_l = np.maximum.accumulate(np.where(~same_l, np.arange(len(li)), 0)) if len(li) else li
-        change = np.zeros(ng, np.int64); change[lg] = g_s[lg[acc_l]] if len(li) else 0
-        pv = np.full(ng, -1); pv[vg[okb]] = vg[before[okb]]
-        pok = pv >= 0; pvv = np.maximum(pv, 0)
-        cell_prev_here = cells(lpx[pvv] - ghx, lpy[pvv] - ghy)
-        la = valid & pok & (g_s - 1 >= os_)
+    la = valid & pok & (g_s - 1 >= os_)
     t_ = lt[pvv]
     la_tgt = np.where(la & (t_ == 2), ltg[pvv], -1)
     sp.last_hist = (g_b[valid], g_s[valid], la[valid], t_[valid], cell_prev_here[valid], (g_s - change[pvv])[valid], la_tgt[valid])
@@ -189,13 +176,12 @@ def change_points(Yt, Yc, Yg, V, X1, X27):
     return V & ((Yt != pt) | ((Yt == 1) & (Yc // len(RADII) != pc // len(RADII))) | ((Yt == 2) & (Yg >= 0) & ~stand))
 
 
-def small_game(D, T: int, history: str):
+def small_game(D, T: int):
     """One frame's per-game arrays and standing-order rows of a chunk of games.
 
     Args:
         D: the chunk's tables (traj.subset's), in the frame wanted (whole.world for the world frame).
         T: the step axis (the conversion's longest game).
-        history: the standing-order mode ("events").
 
     Returns:
         (small, H): small {name: [n, T]} for the names of whole.SMALL (M is [n, T, MAXU_STORED]; NATS, NMPS, NATHS int16:
@@ -203,12 +189,12 @@ def small_game(D, T: int, history: str):
         [ep, step, la_t, cell, age, tgt] (la_t 0 none, else 1 + type).
     """
     from dotaparse import tokens
-    sp = expand.Sparse(D, history); sp.T = T; n = len(D["episodes"]); r = np.arange(n)
+    sp = expand.Sparse(D); sp.T = T; n = len(D["episodes"]); r = np.arange(n)
     M, Yt, Yg, Yc, V, X1, X27 = light_batch(sp, r)
     cp = change_points(Yt, Yc, Yg, np.ones_like(V), X1, X27)
-    tk = tokens.Tokens([D], T); AM = tk.abil(r)[2]
-    Ys, Yu, Yq = tk.labels(r, sp.last_ent, Yt, AM)[:3]
-    MI = tk.mods(r, sp.last_ent)[0]
+    tk = tokens.Tokens([D], T); AM = tk.abil_present(r)
+    Ys, Yu, Yq = tk.labels(r, sp.last_ent, Yt, AM)
+    MI = tk.mod_ids(r, sp.last_ent)
     nat = np.bincount(tk.ak, minlength=n * T)[:n * T].reshape(n, T).astype(np.int16)
     nmp = (MI > 0).reshape(n, T, -1).sum(-1).astype(np.int16)
     nath = np.bincount(tk.ak[tk.aslot >= tokens.NSLOT], minlength=n * T)[:n * T].reshape(n, T).astype(np.int16)
@@ -307,24 +293,22 @@ def encode_table(ep, step, keys, vals, E: int, what: str = "", C: int = 0):
     return S, c
 
 
-def encode_tables(D, T: int, history: str = "events", spec=None, hist=None):
+def encode_tables(D, T: int, spec=None, hist=None):
     """Code all five tables of a set of episodes (here: one chunk's blocks).
 
     Args:
         D: the episodes' tables ("episodes", "units", "mods", "abil", "ground"), steps local to each episode.
         T: the episodes' step axis (BLOCK + 1); ability rows at steps >= T are dropped.
-        history: unused here (the standing order comes in hist).
         spec: the table layouts (whole.TABLES).
         hist: the standing-order rows [ep, step, *spec["h"] columns].
 
     Returns:
-        {"tables": {table: encode_table's (S, counts)}, "meta": {"os": [E] int16 order_dt in steps, "hi": [E, 2] int32
-        hero ids}, "T", "E", "pmax": most unit rows in a step, rounded up to a multiple of 8}.
+        {"tables": {table: encode_table's (S, counts)}, "T", "E", "pmax": most unit rows in a step, rounded up to a
+        multiple of 8}.
 
     Raises:
         ValueError: duplicate (episode, step) rows in the globals or the standing order.
     """
-    from dotaparse import tokens
     from dotaparse.traj import ACOLS, MCOLS
     E = len(D["episodes"])
     U = {c: np.asarray(v) for c, v in D["units"].items()}
@@ -351,34 +335,31 @@ def encode_tables(D, T: int, history: str = "events", spec=None, hist=None):
     for k in ("g", "h"):
         if (out[k][1][:, 0] > 1).any():
             raise ValueError(f"convert: duplicate (episode, step) rows in {k}")
-    hid = lambda name: tokens.HERO_ID.get(traj._hero_key(name), 0)
-    meta = {"os": np.array([int(round(e["order_dt"] / 0.1)) for e in D["episodes"]], np.int16),
-            "hi": np.array([(hid(e.get("hero", "")), hid(e.get("them", ""))) for e in D["episodes"]], np.int32).reshape(E, 2)}
     per = np.bincount(U["ep"].astype(np.int64) * T + U["step"].astype(np.int64), minlength=E * T)
-    return {"tables": out, "meta": meta, "T": T, "E": E, "pmax": int(-(-max(int(per.max()), 1) // 8) * 8)}
+    return {"tables": out, "T": T, "E": E, "pmax": int(-(-max(int(per.max()), 1) // 8) * 8)}
 
 
 def _convert_dir(arg):
     """One built directory, in chunks of games: [(S, bi, small_lane, small_world)] per chunk.
 
     Args:
-        arg: (directory, history, games per chunk), one tuple for the worker pool.
+        arg: (directory, games per chunk), one tuple for the worker pool.
     """
-    d, history, chunk = arg
+    d, chunk = arg
     D = traj.read_dir(d); R = traj.episode_rows(D); n = len(D["episodes"]); out = []
     Tg = max(e["steps"] for e in D["episodes"])
     for i in range(0, n, chunk):
         S_ = traj.subset(D, R, np.arange(i, min(n, i + chunk)))
-        (sl, hl), (sw, hw) = small_game(S_, Tg, history), small_game(whole.world(S_), Tg, history)
+        (sl, hl), (sw, hw) = small_game(S_, Tg), small_game(whole.world(S_), Tg)
         H = whole.hist_join(hl, hw)
         Db, bi = whole.blocks({**S_, "hist": H})
         hb = Db.pop("hist")
-        S = encode_tables(Db, BLOCK + 1, history, spec=TABLES, hist=[hb["ep"], hb["step"], *(hb[c] for c in TABLES["h"][1])])
+        S = encode_tables(Db, BLOCK + 1, spec=TABLES, hist=[hb["ep"], hb["step"], *(hb[c] for c in TABLES["h"][1])])
         out.append((S, bi, sl, sw))
     return out
 
 
-def _write(out, dirs, workers: int, history: str = "events", chunk: int = 4):
+def _write(out, dirs, workers: int, chunk: int = 4):
     """Built directories -> a conversion's streams, counts, small arrays, episodes.json and meta.json (no sidecars).
 
     Writes {t}.{s}.bin, {t}.cnt.npy [E, 5], small_lane.npz / small_world.npz ([G, Tg] per SMALL name), blocks.npy [G, 2]
@@ -388,7 +369,6 @@ def _write(out, dirs, workers: int, history: str = "events", chunk: int = 4):
         out: the conversion directory.
         dirs: the built directories, in order.
         workers: processes converting directories in parallel.
-        history: the standing-order mode.
         chunk: games per chunk.
     """
     import multiprocessing
@@ -400,7 +380,7 @@ def _write(out, dirs, workers: int, history: str = "events", chunk: int = 4):
     Tg = max(e["steps"] for e in G)
     files, dts, rows, cnts, sms, bis, pmax, nblk = {}, {}, {}, {k: [] for k in TABLES}, {"lane": [], "world": []}, [], 8, 0
     with multiprocessing.get_context("fork").Pool(workers) as pool:
-        for parts in pool.imap(_convert_dir, [(str(d), history, chunk) for d in dirs]):
+        for parts in pool.imap(_convert_dir, [(str(d), chunk) for d in dirs]):
             for S, bi, sl, sw in parts:
                 for k, (st, c) in S["tables"].items():
                     cnts[k].append(c)
@@ -423,23 +403,22 @@ def _write(out, dirs, workers: int, history: str = "events", chunk: int = 4):
     np.save(out / "blocks.npy", np.asarray(bis, np.int64)); np.save(out / "fi.npy", np.concatenate(fi))
     (out / "episodes.json").write_text(json.dumps(G))
     nb = sum((out / f"{nm}.bin").stat().st_size for nm in files)
-    (out / "meta.json").write_text(json.dumps({"input": whole.whole_meta(traj.input_meta(dirs, None, history)), "T": BLOCK + 1, "Tg": Tg,
+    (out / "meta.json").write_text(json.dumps({"input": whole.whole_meta(traj.input_meta(dirs)), "T": BLOCK + 1, "Tg": Tg,
                                                "E": nblk, "G": len(G), "pmax": pmax, "files": {nm: [*dts[nm], rows[nm]] for nm in files},
                                                "bytes": nb}, indent=1))
     (out / "done").write_text("ok")
     print(f"whole: {len(G)} games, {nblk} blocks in {time.time() - t0:.0f} s, {nb / 2 ** 30:.2f} GiB -> {out}", flush=True)
 
 
-def convert(out, dirs, workers: int, history: str = "events"):
+def convert(out, dirs, workers: int):
     """Built directories -> one conversion directory.
 
     Args:
         out: the conversion directory.
         dirs: the built whole-game directories, in order.
         workers: processes converting directories in parallel.
-        history: the standing-order mode ("events", the one dotabc reads).
     """
-    _write(out, dirs, workers, history)
+    _write(out, dirs, workers)
     traj.finish(out, dirs)
 
 
@@ -490,7 +469,7 @@ def episode_meta(out, manifests) -> None:
     (out / "meta.json").write_text(json.dumps(m, indent=1))
 
 
-def shard(out, tars, tmp=None, history: str = "events", manifests=()):
+def shard(out, tars, tmp=None, manifests=()):
     """Built-directory tars -> one conversion shard.
 
     An empty set of directories writes an empty shard (dirs.txt empty and an `empty` marker) that merge skips.
@@ -499,7 +478,6 @@ def shard(out, tars, tmp=None, history: str = "events", manifests=()):
         out: the shard directory.
         tars: "PREFIX=TAR" strings (extract's).
         tmp: the parent of the temporary extraction directory (None: the system default).
-        history: the standing-order mode.
         manifests: pack manifests giving each game's build (episode_meta); none: no ep_meta.
     """
     t0 = time.time(); out = Path(out)
@@ -510,7 +488,7 @@ def shard(out, tars, tmp=None, history: str = "events", manifests=()):
         if not dirs:  # (a tar of empty directories: an empty shard, the merge skips it)
             out.mkdir(parents=True, exist_ok=True); (out / "dirs.txt").write_text(""); (out / "empty").write_text("ok")
             return
-        convert(out, [str(d) for d in dirs], 1, history)
+        convert(out, [str(d) for d in dirs], 1)
         rel = [str(d.relative_to(root)) for d in dirs]
         (out / "dirs.txt").write_text("".join(f"{r}\n" for r in rel))
         m = json.loads((out / "meta.json").read_text())  # (meta's dirs as dirs.txt: relative, not the extraction paths)
@@ -624,7 +602,6 @@ def merge(out, shards):
     (out / "done").write_text("ok")
     # traj.finish's part: the sidecar tables concatenated, their ep renumbered (as finish concatenates the directories'
     # tables), then meta's dirs
-    gf = np.concatenate(fi)
     from dotaparse.traj import SIDECARS
     for nm in SIDECARS:
         has = [(s / f"{nm}.parquet").exists() for s in shards]
@@ -653,16 +630,16 @@ def merge(out, shards):
 def main(argv) -> int:
     """The command line (see the module docstring)."""
     ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=("shard", "merge", "convert")); ap.add_argument("data", nargs="+")
-    ap.add_argument("--out", required=True); ap.add_argument("--workers", type=int, default=1); ap.add_argument("--history", default="events")
+    ap.add_argument("--out", required=True); ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--tmp")
     ap.add_argument("--manifest", action="append", default=[], help="shard: a pack manifest (each game's build: meta.json ep_meta)")
     a = ap.parse_args(argv)
     if a.cmd == "merge":
         merge(a.out, a.data); return 0
     if a.cmd == "shard":
-        shard(a.out, a.data, a.tmp, a.history, a.manifest)
+        shard(a.out, a.data, a.tmp, a.manifest)
     else:
-        convert(a.out, a.data, a.workers, a.history)
+        convert(a.out, a.data, a.workers)
     return 0
 
 

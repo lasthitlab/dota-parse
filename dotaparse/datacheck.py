@@ -4,7 +4,7 @@ A game is its three parser outputs: ID.jsonl (Lane), ID.items.jsonl (Items) and 
 checks fail a game ("fail": [names]); measurements go in "m" for a corpus summary, where thresholds are applied to
 rates rather than to single games.
 
-    python -m dotaparse.datacheck pack MANIFEST DIR [ABIL_DIR] [--until 360]   one pack's games: a JSON line each, then
+    python -m dotaparse.datacheck pack MANIFEST DIR [--until 360]   one pack's games: a JSON line each, then
                                                                                 a {"pack": ...} line with the membership checks
 
 Game checks (fail):
@@ -62,14 +62,13 @@ def lines(path: Path) -> list[dict]:
     return [json.loads(l, parse_constant=_const) for l in path.read_bytes().splitlines() if l.strip()]
 
 
-def game(d: Path, gid: int, pair: dict, abil_dir: Path | None, until: float) -> dict:
+def game(d: Path, gid: int, pair: dict, until: float) -> dict:
     """Run the game checks and measurements on one game.
 
     Args:
-        d: the directory holding ID.jsonl and ID.items.jsonl (and ID.abil.jsonl unless abil_dir is given).
+        d: the directory holding ID.jsonl, ID.items.jsonl and ID.abil.jsonl.
         gid: the game's id.
         pair: the manifest's mid pair, {team: hero class without the CDOTA_Unit_Hero_ prefix} (keys may be strings).
-        abil_dir: the directory of the Abilities files, or None for `d`.
         until: the end of the checked span, in seconds of game time.
 
     Returns:
@@ -77,7 +76,7 @@ def game(d: Path, gid: int, pair: dict, abil_dir: Path | None, until: float) -> 
         parse, {"id", "fail": ["json"], "why", "m": {}}.
     """
     fail, m = [], {}
-    paths = {"lane": d / f"{gid}.jsonl", "items": d / f"{gid}.items.jsonl", "abil": (abil_dir or d) / f"{gid}.abil.jsonl"}
+    paths = {"lane": d / f"{gid}.jsonl", "items": d / f"{gid}.items.jsonl", "abil": d / f"{gid}.abil.jsonl"}
     try:
         L = {k: lines(p) for k, p in paths.items()}
     except Exception as e:  # noqa: BLE001  a missing or bad file
@@ -102,7 +101,7 @@ def game(d: Path, gid: int, pair: dict, abil_dir: Path | None, until: float) -> 
     if not gold or gold[-1] < until - 1 or not ab_t or ab_t[0] > 0 or ab_t[-1] > until + 0.1:
         fail.append("span")
     try:
-        # mid_pair's selection from the rows already parsed (re-reading the Lane file was a large share of the time)
+        # mid_pair's selection from the rows already parsed (no second read of the lane file)
         mp = mid_mod.pair_of({r["ent"]: r for r in L["lane"] if r["k"] == "hero"},
                              [r for r in L["lane"] if r["k"] == "f" and r["t"] >= 0])["pair"]
     except Exception:  # noqa: BLE001
@@ -177,13 +176,12 @@ def game(d: Path, gid: int, pair: dict, abil_dir: Path | None, until: float) -> 
     return {"id": gid, "fail": fail, "m": m}
 
 
-def pack(manifest: Path, d: Path, abil_dir: Path | None, until: float) -> None:
+def pack(manifest: Path, d: Path, until: float) -> None:
     """Check one pack: print a JSON line per game (game()'s result plus its manifest fields), then the pack's line.
 
     Args:
         manifest: the pack's manifest JSON ({"games": [{"id", "pair", ...}], "parsed": [...], "pack": name}).
-        d: the directory of the Lane and Items files.
-        abil_dir: the directory of the Abilities files, or None for `d`.
+        d: the directory of the Lane, Items and Abilities files.
         until: the end of the checked span, in seconds.
     """
     man = json.loads(manifest.read_text())
@@ -191,8 +189,7 @@ def pack(manifest: Path, d: Path, abil_dir: Path | None, until: float) -> None:
     have = {p.name.split(".")[0] for p in d.iterdir() if p.name.endswith(".jsonl")}
     lane = {int(x) for x in have if (d / f"{x}.jsonl").exists()}
     items = {int(x) for x in have if (d / f"{x}.items.jsonl").exists()}
-    ad = abil_dir or d
-    abil = {int(p.name.split(".")[0]) for p in ad.iterdir() if p.name.endswith(".abil.jsonl")}
+    abil = {int(p.name.split(".")[0]) for p in d.iterdir() if p.name.endswith(".abil.jsonl")}
     parsed = {p["id"]: p for p in man.get("parsed", [])}
     want = set(ids)
     out = {"pack": man.get("pack", manifest.stem), "games": len(ids), "dup_ids": len(ids) - len(want),
@@ -200,7 +197,7 @@ def pack(manifest: Path, d: Path, abil_dir: Path | None, until: float) -> None:
            "abil_missing": len(want - abil), "abil_extra": len(abil - want),
            "parsed": [[p["id"], p["pair"]] for p in parsed.values()]}  # the manifest's parse ledger, passed through (a game may have been parsed while its pack was still open)
     for g in man["games"]:
-        r = game(d, g["id"], g["pair"], abil_dir, until)
+        r = game(d, g["id"], g["pair"], until)
         r["pair"] = g["pair"]; r["pack"] = out["pack"]; r["start_time"] = g.get("start_time"); r["rank"] = g.get("rank")
         print(json.dumps(r), flush=True)
     out["fail"] = [k for k in ("dup_ids", "lane_extra", "lane_missing", "items_missing", "items_extra", "abil_missing", "abil_extra") if out[k]]
@@ -211,10 +208,10 @@ def main(argv: list[str] | None = None) -> None:
     """The command line (see the module docstring)."""
     ap = argparse.ArgumentParser(prog="dotaparse.datacheck", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("pack"); p.add_argument("manifest", type=Path); p.add_argument("dir", type=Path); p.add_argument("abil", type=Path, nargs="?")
+    p = sub.add_parser("pack"); p.add_argument("manifest", type=Path); p.add_argument("dir", type=Path)
     p.add_argument("--until", type=float, default=360.0)
     a = ap.parse_args(argv)
-    pack(a.manifest, a.dir, a.abil, a.until)
+    pack(a.manifest, a.dir, a.until)
 
 
 if __name__ == "__main__":

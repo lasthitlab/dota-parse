@@ -121,7 +121,7 @@ These come with the dependencies; you do not supply them.
 | Cast points and behaviour | dotabc `tables/builds/<STATIC_BUILD>/cast_points.json` | `casts.parquet` `beh`, vector-cast detection, datacheck's cast measurements |
 | Hero table | dotabc `tables/builds/<STATIC_BUILD>/units.json` (`heroes`, column 0 `ranged`) | Whether a hero attacks at range, for the cleaning rules' swing targets |
 | Attack values | dotabc `tables/builds/<KV_BUILD[set]>/units.json` (`heroes`; `units` rows `melee`, `ranged`, `siege`), columns `attack_point`, `projectile_speed`, `ranged` | `units.parquet` `apt` and `proj` of heroes and lane creeps (`dotaparse.vocab.unit_attack`) |
-| Layout constants | dotabc `consts` | `dotaparse.consts` must equal them (checked by `tests/test_consts.py`) |
+| Layout constants | dotabc `consts` | imported as they are (`NGROUND`, `MAXU_STORED`, `NDIR`, `RADII`, `ATTACK_ACTS`, `hero_key`) |
 
 The dotabc commit is pinned in `pyproject.toml`.
 

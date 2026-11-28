@@ -2,18 +2,18 @@
 
 The bot API exposes, per team, a record for each rune spot: GetRuneStatus, GetRuneType and GetRuneTimeSinceSeen on
 RUNE_POWERUP_1 and RUNE_POWERUP_2 (the bounty spots are not used: they have no rows and no pickup labels).
-dotaparse.build writes each spot at each step as a unit row (kind obs.RUNE, ent RUNE_ENT + slot) carrying
+dotaparse.build writes each spot at each step as a unit row (kind obs.RUNE, ent dotabc.consts.RUNE_ENT + slot) carrying
 our team's record in three columns:
 
   rst  the status: UNKNOWN 0, AVAILABLE 1, MISSING 2 (RUNE_STATUS_*)
-  rty  GetRuneType: the first entry of the record's short type list (TYPES' index, equal to RUNE_* for 0-7; 8 wisdom,
+  rty  GetRuneType: the first entry of the record's short type list (equal to RUNE_* for 0-7; 8 wisdom,
        9 shield), -1 for none
   rsn  GetRuneTimeSinceSeen in steps: the step's time minus the record's stamp, at tick precision, capped at RSN_CAP
 
 Inputs, all from the game's Items sidecar written by the parser: 'u' lines (a rune entity's spawn and end, with type and
 position), 'uc' (m_flGameStartTime), 'q' (each team's sight of the power spots, computed by the parser's RuneFog class
-with a grid visibility model of the game's fog of war) and 'bs' (a bottle's stored rune, kept for analysis only). The lane
-file's o lines supply the PICKUP_RUNE clicks (order type 15 with the rune's entity as target).
+with a grid visibility model of the game's fog of war). The lane file's o lines supply the PICKUP_RUNE clicks (order
+type 15 with the rune's entity as target).
 
 A rune belongs to the nearest of the four spawners within ASSOC_R; only the two power spawners' records are kept. The
 records follow these rules, which reproduce the API's readings observed in bot games:
@@ -38,26 +38,24 @@ becomes an attack label on that spot's row (pickup_slot); a click on a bounty ru
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from pathlib import Path
 
-TYPES = ("doubledamage", "haste", "illusion", "invisibility", "regeneration", "bounty", "arcane", "water", "wisdom", "shield")
+from dotabc.consts import NSPOT
+
+# the rune types (index = rty): doubledamage, haste, illusion, invisibility, regeneration, bounty, arcane, water, wisdom, shield
 SPOTS = ((-1640.0, 1112.0), (1180.0, -1216.0))  # RUNE_POWERUP_1, _2 (GetRuneSpawnLocation)
 SPOT_Z = (41.0, 57.0)                          # their ground (u lines' z)
-NSPOT = len(SPOTS)
 ALL_SPOTS = SPOTS + ((-997.0, 4431.0), (595.0, -4660.0))  # plus the bounty spawners, for a rune's association
 ASSOC_R = 400.0                       # a rune within this of its nearest spawner belongs to it (a water rune lies ~90 off)
 INITIAL_S = 60.0                      # the game's first spawn: runes created within this of the clock's first line
-RUNE_ENT = -20                        # a spot's unit row: ent RUNE_ENT + slot (units' ent: -1 us, -2 them, >= 0 an entity)
 RSN_CAP = 6000                        # steps (600 s): the largest rsn
 UNKNOWN, AVAILABLE, MISSING = 0, 1, 2
-BOUNTY, WATER = 5, 7                  # TYPES' index
+BOUNTY, WATER = 5, 7                  # rune types
 PICKUP = 15                           # DOTA_UNIT_ORDER_PICKUP_RUNE
 TICK = 1 / 30
-SIGHT_LAG = 1 * TICK                  # a view (q line at fog frame time c) acts on the records from c + SIGHT_LAG
-FOG_DT = 0.0                          # an ending view's last stamp is FOG_DT before the next view acts
-# Chosen by scanning (SIGHT_LAG, FOG_DT) in ticks against the API's readings in bot games: (1, 0) matched every status
-# and event and 99.9-100% of stamps; (2, 1) and (3, 2) matched the same stamps but missed a few status steps.
+SIGHT_LAG = 1 * TICK                  # a view (q line at fog frame time c) acts on the records from c + SIGHT_LAG; an
+# ending view's last stamp is where the next view acts (against the API's readings in bot games: every status and event,
+# 99.9-100% of stamps)
 
 
 class Runes:
@@ -70,9 +68,8 @@ class Runes:
         spot: rune entity -> its power spot (spot_of), -1 none.
         initial: the entities of the game's first spawn (rule 1).
         events: the record events in time order: (t, 0 a spawn notification / 1 a power-spot rune disappearing, span).
-        bottle: hero -> [(t, stored rune type)].
         rv: team (2, 3) -> (q line times, [(area0 in sight, area1 in sight, rune entities whose point is seen)]).
-        gst: m_flGameStartTime; has_clock whether a uc line was present; has_sight whether any q line was.
+        gst: m_flGameStartTime (the uc line's).
     """
 
     def __init__(self, path: Path, src=None):
@@ -84,8 +81,7 @@ class Runes:
         """
         from dotaparse.hero_mods import ItemsFile
         self.spans: list[tuple] = []
-        self.bottle: dict[int, list[tuple[float, int]]] = defaultdict(list)
-        self.gst, t0, self.has_clock = 0.0, math.inf, False
+        self.gst, t0 = 0.0, math.inf
         self.rv: dict[int, tuple[list, list]] = {2: ([], []), 3: ([], [])}
         open_: dict[int, dict] = {}
         src = src or ItemsFile(path)
@@ -93,15 +89,13 @@ class Runes:
             tl, sl = self.rv[d["tm"]]
             tl.append(d["t"]); sl.append((bool(d["a"][0]), bool(d["a"][1]), frozenset(e for e, p in d["r"] if p)))
         for d in src.exact(b"uc"):
-            self.gst = d["gst"]; t0 = min(t0, d["t"]); self.has_clock = True
+            self.gst = d["gst"]; t0 = min(t0, d["t"])
         for d in src.exact(b"u"):
             if d["a"]:
                 open_[d["ent"]] = d; t0 = min(t0, d["t"])
             elif d["ent"] in open_:
                 s = open_.pop(d["ent"])
                 self.spans.append((s["ent"], s["ty"], s.get("x", math.nan), s.get("y", math.nan), s.get("z", 0), s["t"], d["t"]))
-        for d in src.exact(b"bs"):
-            self.bottle[d["e"]].append((d["t"], d["sr"]))
         for s in open_.values():  # alive at the parse's end
             self.spans.append((s["ent"], s["ty"], s.get("x", math.nan), s.get("y", math.nan), s.get("z", 0), s["t"], math.inf))
         self.spans.sort(key=lambda s: s[5])
@@ -116,7 +110,6 @@ class Runes:
             if self.spot[s[0]] >= 0 and math.isfinite(s[6]):
                 ev.append((s[6], 1, s))
         self.events = sorted(ev, key=lambda e: (e[0], e[1]))
-        self.has_sight = any(self.rv[tm][0] for tm in (2, 3))
 
 
 def spot_of(x: float, y: float) -> int:
@@ -184,9 +177,9 @@ def spots(t: float, runes: Runes, team: int, rec: dict) -> list[tuple[int, int, 
         [(rst, rty, rsn)] for each of the NSPOT spots.
     """
     if not rec:  # a never-stamped record reads as stamped at parse t -3 gst (observed: GetRuneTimeSinceSeen is then
-        # parse t + 3 gst; a human game's gst of ~250 s puts it past the cap); without the uc line it reads the cap
-        rec.update({k: [MISSING, [], -3 * runes.gst if runes.has_clock else -math.inf] for k in range(NSPOT)}); rec.update(e=0, v=0, view=_NONE, q=-math.inf)
-    times, views = runes.rv.get(team, ((), ()))
+        # parse t + 3 gst; a human game's gst of ~250 s puts it past the cap)
+        rec.update({k: [MISSING, [], -3 * runes.gst] for k in range(NSPOT)}); rec.update(e=0, v=0, view=_NONE, q=-math.inf)
+    times, views = runes.rv[team]
     ev = runes.events
     while True:
         te = ev[rec["e"]][0] if rec["e"] < len(ev) else math.inf
@@ -194,7 +187,7 @@ def spots(t: float, runes: Runes, team: int, rec: dict) -> list[tuple[int, int, 
         if min(te, tv) > t + 0.01:  # an event in the step's own tick is included; ticks are 1 / 30 s apart
             break
         if tv <= te:  # a view change: the old view's last frame, then the new view
-            _see(rec, runes, rec["view"], max(tv - FOG_DT, rec["q"]))
+            _see(rec, runes, rec["view"], max(tv, rec["q"]))
             rec["view"] = views[rec["v"]]; rec["v"] += 1
             _see(rec, runes, rec["view"], tv)
             continue

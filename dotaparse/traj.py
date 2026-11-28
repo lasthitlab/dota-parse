@@ -29,18 +29,17 @@ from pathlib import Path
 
 import numpy as np
 
-from dotaparse.consts import NGROUND
+from dotabc.consts import NGROUND
 
 UCOLS = ("kind", "side", "x", "y", "z", "hp", "health", "seen", "fx", "fy", "act", "lage", "inc", "sp", "sx", "sy",
          "dmg", "spa", "apt", "proj", "rng", "rngb", "armor", "hlvl", "bdp")
 MCOLS = ("rem", "st")
 ACOLS = ("ab", "lvl", "ph", "cd", "mc", "ok", "ch", "hd", "ac", "au", "tg")
-GCOLS = tuple(f"g{i}" for i in range(NGROUND)) + ("mana", "cd1", "cd2", "cd3", "learned")
+GCOLS = tuple(f"g{i}" for i in range(NGROUND)) + ("mana",)
 HCOLS = ("la_t", "cell", "age", "tgt")  # la_t 0 no standing order, else 1 + its type; cell its move cell; age the steps since it changed
 STREAMS = ("tk", "tn", "rs", "rl", "base", "mode", "ev", "d8")  # track keys, runs per track; run starts, run lengths; base, mode per (track, column); events; int8 deltas
 CNT = ("tracks", "runs", "rows", "events", "d8")  # per-episode counts of a table, in this order
 NSLOT, NA = 6, 12
-DEN = (60, 255, 10, 100, 1000, "raze")  # the divisors of the reader's quotient tables ("raze": / 100 / RAZE_CD in float32)
 
 
 def _i16(v: np.ndarray, what: str) -> np.ndarray:
@@ -50,22 +49,8 @@ def _i16(v: np.ndarray, what: str) -> np.ndarray:
     return v.astype(np.int16)
 
 
-def _hero_key(name: str) -> str:
-    """obs.hero_key(name), or "" for a name it does not know."""
-    from dotaparse.obs import hero_key
-    try:
-        return hero_key(name)
-    except KeyError:
-        return ""
-
-
-_POOLS = {}  # (unused in this package)
-
-
 # ---------------------------------------------------------------------------------------------------- built directories and meta.json
 
-STEP_COUNTS = False  # no per-step count arrays beyond small_*.npz's NATS / NMPS / NATHS; recorded in meta.json input
-# (dotabc requires False)
 DIR_TABLES = ("units", "steps", "ground", "mods", "abil", "casts")
 # the conversion's sidecar parquets (finish), and the two that are column subsets of a built table
 SIDECARS = ("items", "item_labels", "kills", "vecs", "attacks", "clicks", "label_src", "cast_src", "labels_all", "mods_inst")
@@ -130,19 +115,16 @@ def subset(D: dict, R: dict, ids: np.ndarray) -> dict:
     return S
 
 
-def input_meta(dirs, self_mask, history: str) -> dict:
+def input_meta(dirs) -> dict:
     """The `input` record of a conversion's meta.json: what its arrays depend on (dotabc's docs/spec.md, "meta.json").
 
-    The record holds the source directories' episodes.json md5s (not their paths), the id vocabularies' hash, the
-    settings, the layout flags dotabc checks and the producer (producer(): this package's commit and version; a merge
-    keeps it and refuses shards of different producers). mod_keep and kv_md5 are null here: the conversion stores every
-    modifier name and no static KV value, and dotabc applies the modifier subset and the per-build KV values at load
-    time. src_md5 (the md5s of this package's deriving sources) is informational.
+    The record holds the source directories' episodes.json md5s (not their paths), the id vocabularies' hash and the
+    producer (producer(): this package's commit and version; a merge keeps it and refuses shards of different
+    producers). The conversion stores every modifier name and no static KV value: dotabc applies the modifier subset
+    and the per-build KV values at load time. src_md5 (the md5s of this package's deriving sources) is informational.
 
     Args:
         dirs: the built directories, in conversion order.
-        self_mask: an optional sequence of floats recorded as is (None: null).
-        history: the standing-order mode ("events").
 
     Returns:
         The `input` dict.
@@ -152,17 +134,11 @@ def input_meta(dirs, self_mask, history: str) -> dict:
     """
     import hashlib
     from dotaparse import vocab
-    from dotaparse import expand
-    from dotaparse import tokens
     md5 = lambda b: hashlib.md5(b).hexdigest(); here = Path(__file__).resolve().parent
     for d in dirs:
         vocab.check_dir(d)
     return {"episodes_md5": [md5((Path(d) / "episodes.json").read_bytes()) for d in dirs], "vocab": vocab.vocab_hash(),
-            "history": history, "self_mask": None if self_mask is None else [float(v) for v in self_mask],
-            "mod_keep": None if tokens.KEEP is None else sorted(int(v) for v in tokens.KEEP), "mod_kinds": list(tokens.KINDS), "mod_kind_md5": md5(tokens.KIND.tobytes()),
-            "kv_md5": None if tokens.KV is None else md5(json.dumps(tokens.KV, sort_keys=True).encode()), "kv_device": tokens.KV_DEVICE, "a_cols": tokens.a_cols(),
-            "RNGB": expand.RNGB, "HLVL": expand.HLVL, "THEM_R": expand.THEM_R, "STEP_COUNTS": STEP_COUNTS,
-            "src_md5": {f.name: md5(f.read_bytes()) for f in (here / "expand.py", here / "tokens.py", here / "consts.py", here / "traj.py")},
+            "src_md5": {f.name: md5(f.read_bytes()) for f in (here / "expand.py", here / "tokens.py", here / "traj.py")},
             "producer": producer()}
 
 
