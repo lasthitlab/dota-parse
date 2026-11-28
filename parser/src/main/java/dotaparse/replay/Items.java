@@ -49,7 +49,9 @@ import java.util.Map;
  *        tower: {"k":"m","t","e","u","a","n","ix","d","ct","st","ca","ab","lv"}: u the unit kind (h, c, t), a 1 added /
  *        0 removed, n modifier name, ix its index on the unit (a removal names it), then for an addition only: d
  *        duration, ct creation time, st stacks, ca caster ent, ab ability ent, lv ability level. Every modifier these
- *        units carry is written.
+ *        units carry is written. A removal entry carries no modifier class (its class field is 0, which would name the
+ *        string table's first entry), so a removal's n is the name of the last addition at the same (e, ix), kept from
+ *        every addition in the replay (also those before FROM or on units not written), or "?" when none was seen.
  *    r   a hero's resources, once a second on change: {"k":"r","t","e","mm","hr","mr"}: max mana, health regen, mana
  *        regen (m_flHealthThinkRegen / m_flManaThinkRegen: the totals)
  *    g   the gold of a team's player slot, once a second on change: {"k":"g","t","team","s","rel","unrel","earned","nw"}
@@ -86,6 +88,8 @@ public class Items {
     private int lastPoll = -100, lastSecond = -100, lastHeroScan = -1000;
     boolean stopped;
     private final java.util.Set<Integer> runeOpen = new java.util.HashSet<>();  // runes with an a 1 line and no a 0 line yet
+    /** The name of each live modifier by (parent ent, index): a removal entry has no class, so its name comes from here. */
+    private final Map<Long, String> modName = new HashMap<>();
     private boolean runeSync;  // the live runes written at the first valid tick (u)
     final RuneFog fog = "0".equals(System.getProperty("dotaparse.runefog")) ? null : new RuneFog();  // q lines: the power rune spots' sight per team (-Ddotaparse.runefog=0 turns it off)
 
@@ -375,6 +379,8 @@ public class Items {
     public void onModifier(CDOTAModifierBuffTableEntry e) {
         if (ctx == null) return;
         int parent = e.getParent() & 0x3fff;
+        boolean removed = e.getEntryType() == skadistats.clarity.wire.dota.common.proto.DOTAModifiers.DOTA_MODIFIER_ENTRY_TYPE.DOTA_MODIFIER_ENTRY_TYPE_REMOVED;
+        String n = modName(parent, e.getIndex(), removed, e.getModifierClass());
         char u = 'h';
         if (!heroes.containsKey(parent)) {
             Entity p = ctx.getProcessor(Entities.class).getByIndex(parent);
@@ -392,9 +398,6 @@ public class Items {
         }
         float t = now(ctx);
         if (Float.isNaN(t) || t < FROM || t > UNTIL) return;
-        StringTable names = ctx.getProcessor(StringTables.class).forName("ModifierNames");
-        String n = names == null ? "?" : names.getNameByIndex(e.getModifierClass());
-        boolean removed = e.getEntryType() == skadistats.clarity.wire.dota.common.proto.DOTAModifiers.DOTA_MODIFIER_ENTRY_TYPE.DOTA_MODIFIER_ENTRY_TYPE_REMOVED;
         sb.append("{\"k\":\"m\",\"t\":"); t3(t); sb.append(",\"e\":").append(parent).append(",\"u\":\"").append(u).append("\",\"a\":").append(removed ? 0 : 1)
           .append(",\"n\":\"").append(n).append("\",\"ix\":").append(e.getIndex());
         if (!removed) {
@@ -403,6 +406,21 @@ public class Items {
         }
         sb.append('}');
         flushLine();
+    }
+
+    /** A modifier entry's name: an addition's from the ModifierNames table by its class, remembered under (parent,
+     *  index); a removal's the remembered one (forgotten then), "?" when its addition was not seen. Called for every entry,
+     *  before the unit and time filters, so that a removal written later finds its addition. */
+    String modName(int parent, int index, boolean removed, int cls) {
+        long key = ((long) parent << 32) | (index & 0xffffffffL);
+        if (removed) {
+            String n = modName.remove(key);
+            return n == null ? "?" : n;
+        }
+        StringTable names = ctx == null ? null : ctx.getProcessor(StringTables.class).forName("ModifierNames");
+        String n = names == null ? "?" : names.getNameByIndex(cls);
+        modName.put(key, n);
+        return n;
     }
 
     static void one(String dem) throws Exception {

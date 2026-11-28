@@ -185,7 +185,7 @@ class Instances:
     An instance is a (unit, ix) of the sidecar's 'm' adds with one creation time ct. It is alive from its add until the
     first of:
 
-    - its removal line (a=0, matched by (e, ix): a removal carries no real name, so it cannot be counted by name);
+    - its removal line (a=0, matched by (e, ix), never by name: older parses wrote a placeholder name on every removal);
     - an add at the same (e, ix) with another name or creation time (a new instance in the slot); an add with the same
       name and ct is the same instance updated (a new segment, e.g. another stack count);
     - for an Invoker orb (ORBS), the add of the NORB-th newer orb on the unit: the game keeps the NORB newest, oldest

@@ -57,7 +57,11 @@ class Sidecar:
             if d["s"] < SLOTS:
                 self.slots[d["e"]][d["s"]].append((d["t"], d.get("n"), d.get("id", -1), d.get("c", 0), d.get("cd", 0.0)))
         for d in src.lines(b"m"):
-            if d["n"] in want:
+            # additions only: the removal lines of older parses carry a placeholder name, so an effect span has always
+            # run to the episode's end; reading the named removals of newer parses would make the same game's
+            # items.parquet depend on the parser. Ending a span at its removal (matched by (e, ix), as
+            # hero_mods.Instances) would change items.parquet and is left to its own change.
+            if d["a"] == 1 and d["n"] in want:
                 self.mods[d["e"]][d["n"]].append((d["t"], d["a"]))
         for d in src.lines(b"r"):
             self.mm[d["e"]].append((d["t"], d["mm"]))

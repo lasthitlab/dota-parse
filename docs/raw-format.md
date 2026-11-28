@@ -300,7 +300,7 @@ On a hero, a lane creep near mid (the frame's creep box) or a tower.
 | `e` | The unit's ent |
 | `u` | Unit kind: `h` hero, `c` creep, `t` tower |
 | `a` | 1 added (or updated: stacks, refresh), 0 removed |
-| `n` | Modifier name |
+| `n` | Modifier name; on a removal, the name of the last addition at the same (`e`, `ix`), `?` when the replay showed none (a removal entry carries no modifier class: parses before this rule wrote the string table's first name, `modifier_dark_carnival_balloon_thinker`, on every removal) |
 | `ix` | Its index on the unit (a removal names the modifier by it) |
 | `d` | Duration (additions only) |
 | `ct` | Creation time, server clock (additions only) |

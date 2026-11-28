@@ -68,3 +68,16 @@ def test_instance_log(tmp_path):
     inst = hero_mods.Instances(hero_mods.ItemsFile(p), names=hero_mods.ORBS, log=log)
     assert [(ix, why) for _, ix, _, _, _, why in log] == [(1, "orb_fifo"), (4, "removal"), (2, "open"), (3, "open")]
     assert inst.stats == {"orb_fifo": 1, "removal": 1, "open": 2}
+
+
+@pytest.mark.parametrize("rm_name", ["modifier_dark_carnival_balloon_thinker", AURA, "?"])
+def test_removal_name_ignored(tmp_path, rm_name):
+    """Older parses name every removal with a placeholder, newer ones with the addition's name: the same result."""
+    from dotaparse import item_obs
+    p = tmp_path / "g.items.jsonl"
+    p.write_text("\n".join([m(0.0, 3, AURA, d=0.5), m(0.0, 4, "modifier_tango_heal", d=16.0), m(2.0, 3, rm_name, a=0),
+                            m(3.0, 4, rm_name if rm_name != AURA else "modifier_tango_heal", a=0)]) + "\n")
+    side = hero_mods.Side(p)
+    assert AURA in names(side, 1.9) and AURA not in names(side, 2.1)
+    assert "modifier_tango_heal" in names(side, 2.9) and "modifier_tango_heal" not in names(side, 3.1)
+    assert dict(item_obs.Sidecar(p).mods[5]) == {"modifier_tango_heal": [(0.0, 1)]}  # additions only

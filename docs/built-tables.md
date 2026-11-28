@@ -247,7 +247,7 @@ but no stream reads it.
 - **Order.** By creation time, then `ix`.
 - **Which instances are alive** (`hero_mods.Instances`). An instance is the sidecar's add on (`e`, `ix`) with one
   creation time `ct`; an add with the same name and `ct` updates it. It ends at the first of: its removal line (matched
-  by `e` and `ix`; a removal carries no real name, so removals cannot be counted by name); a new instance in the same
+  by `e` and `ix`, never by name: older parses wrote a placeholder name on every removal); a new instance in the same
   (`e`, `ix`); for Invoker's orbs, the creation of the third newer orb on the unit (the game keeps the 3 newest; some orb
   removals are missing); for a timed modifier of at most 1 s (an aura's effect, refreshed without a line), a new
   instance of the same name from the same caster on the unit; for a timed modifier over 1 s, its duration. mods.parquet
