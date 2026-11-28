@@ -1,6 +1,6 @@
 """Who attacks whom: every unit's attack target over time, for the games of a conversion.
 
-The labels come from the games' raw lane files (ID.jsonl[.zst]: the f frame, hero, a animation, b blood impact,
+The labels come from the games' raw lane files (ID.jsonl: the f frame, hero, a animation, b blood impact,
 p projectile and d combat-log lines) and the conversion's episodes.json (each game's start and steps). The output,
 attacks.parquet, has one row per attack (ep, s0, s1, att, tgt, how): attacker ent att is attacking tgt on the episode's
 steps s0 .. s1 - 1, from the attack's start (the wind-up) until its next attack starts or ATTACK_HOLD s after the
@@ -8,10 +8,10 @@ start, whichever comes first. how says which rule found it (dotabc's docs/spec.m
 
   0 melee       The combat log has no creep-on-creep hits, so each blood impact (b: the unit hit, its tick, the direction
                 the hit came from) on a tracked unit is explained by an attack landing (a line: start + cp / rate) at
-                offset -2..+2 ticks, by an enemy melee creep or a hero within MELEE_R of it, in the hit's direction
+                offset -2..+2 ticks, by an enemy melee creep or a hero within the melee radius of it, in the hit's direction
                 (cos < -0.8); a hero only if the combat log has a hero's right-click hit then. The match is one-to-one
                 (an attack lands once), greedy by cost: offset class (0 ticks 0, +2 1, else 3) + distance / 1000 (+1
-                beyond MELEE_REACH). On a 4-game sample 97-99% of the melee-type impacts matched with no close ties; the
+                beyond the melee reach). Both distances are the game KV set's (dotabc game.json "melee"). On a 4-game sample 97-99% of the melee-type impacts matched with no close ties; the
                 rest were heroes and summons the frames do not track. Impacts with no melee candidate are ranged hits
                 (their projectile gives the pair).
   1 projectile  A p line (an attack projectile) gives src -> tgt exactly; the attack starts at the src's attack
@@ -23,20 +23,22 @@ start, whichever comes first. how says which rule found it (dotabc's docs/spec.m
 
     python -m dotaparse.attacks games EPISODES.json LANE_DIR PART.parquet      one part's games -> PART.parquet
     python -m dotaparse.attacks merge EPISODES.json OUT.parquet PART.parquet ...   the parts -> attacks.parquet
-    python -m dotaparse.attacks stats LANE_FILE                                one game's match counts
+
+LANE_DIR holds the lane files and the chunk's manifest (each game's build picks its KV set).
 """
 from __future__ import annotations
 
 import bisect
 import json
 import math
-import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 from dotabc.consts import ATTACK_ACTS
+
+from dotaparse import vocab
 
 from dotaparse import build
 
@@ -59,7 +61,6 @@ class _Frames:
 COLS = ("ep", "s0", "s1", "att", "tgt", "how")  # attacks.parquet's columns
 TICK = 1 / 30
 ATTACK_HOLD = 1.5   # s: an attack's target held at most this long after its start
-MELEE_R, MELEE_REACH = 350.0, 150.0
 FRONT_DEG, FRONT_R = 40.0, 300.0     # the front rule (how 3)
 HERO_PREFIX = "npc_dota_hero_"
 
@@ -68,13 +69,13 @@ def read_lane(p: Path) -> dict:
     """Read the lines of one game's raw lane file that the rules use.
 
     Args:
-        p: ID.jsonl, or ID.jsonl.zst (decompressed with the zstd command).
+        p: ID.jsonl.
 
     Returns:
         {"f": frames, "hero": {ent: hero record}, "a": attack-activity animations, "b": blood impacts, "p": attack
         projectiles, "d": hero right-click damage lines}, each a list of the parsed JSON records in file order.
     """
-    raw = subprocess.run(["zstd", "-dc", str(p)], capture_output=True, check=True).stdout if p.suffix == ".zst" else p.read_bytes()
+    raw = p.read_bytes()
     L = {"f": [], "hero": {}, "a": [], "b": [], "p": [], "d": []}
     for l in raw.splitlines():
         k = l[6:9]
@@ -96,16 +97,18 @@ def read_lane(p: Path) -> dict:
     return L
 
 
-def attacks(L: dict) -> tuple[list[tuple], dict]:
+def attacks(L: dict, melee: dict) -> tuple[list[tuple], dict]:
     """Apply the four rules to one game.
 
     Args:
         L: read_lane's dict.
+        melee: the game KV set's melee distances (vocab.game(kvs)["melee"]: radius, reach).
 
     Returns:
         (attacks, stats): attacks a list of (t_start, t_end, att, tgt, how) in game seconds (a tower span is
         (t_from, t_to, att, tgt, 2)); stats {description: count} of the matching.
     """
+    MELEE_R, MELEE_REACH = float(melee["radius"]), float(melee["reach"])
     F = L["f"]; ft = [f["t"] for f in F]; hteam = {e: h["team"] for e, h in L["hero"].items()}
     def frame_before(t): return F[max(bisect.bisect_right(ft, t + 1e-4) - 1, 0)]
     def units(f):  # ent -> (kind, team, x, y)
@@ -245,18 +248,19 @@ def games(episodes: str, lane_dir: str, out: str) -> None:
 
     Args:
         episodes: a conversion's episodes.json.
-        lane_dir: the directory of the raw lane files (ID.jsonl or ID.jsonl.zst).
+        lane_dir: the directory of the raw lane files (ID.jsonl) and the chunk's manifest (the games' builds).
         out: the part's parquet path.
     """
     E = json.loads(Path(episodes).read_text()); by = {}
     for i, e in enumerate(E):
         by.setdefault(str(e["match"]), []).append(i)
     rows, done, d = [], [], Path(lane_dir); tot = defaultdict(int)
+    build = {str(g["id"]): g["build"] for g in json.loads((d / "manifest").read_text())["games"]}
     for m, eps in sorted(by.items()):
-        p = next((q for q in (d / f"{m}.jsonl.zst", d / f"{m}.jsonl") if q.exists()), None)
-        if p is None:
+        p = d / f"{m}.jsonl"
+        if not p.exists():
             continue
-        L = read_lane(p); att, st = attacks(L)
+        L = read_lane(p); att, st = attacks(L, vocab.game(vocab.kv_set(build[m]))["melee"])
         for k, v in st.items(): tot[k] += v
         for i in eps:
             rows += game_rows(int(E[i]["ep"]), E[i], L, att); done.append(int(E[i]["ep"]))
@@ -296,9 +300,6 @@ def main(argv: list[str]) -> int:
         games(*argv[1:4])
     elif argv[0] == "merge":
         merge(argv[1], argv[2], argv[3:])
-    elif argv[0] == "stats":
-        att, st = attacks(read_lane(Path(argv[1])))
-        print(json.dumps(st), "| attacks by how:", {h: sum(1 for x in att if x[4] == h) for h in (0, 1, 2, 3)})
     else:
         raise SystemExit(__doc__)
     return 0

@@ -24,7 +24,7 @@ Contents
 ## 1. What the build writes
 
 Every step that has unit rows gets one row per power spot in `units.parquet`. A spot row has
-kind 6 and ent `-20 + slot`: spot 0 at world (-1640, 1112), spot 1 at (1180, -1216). It carries our team's record in
+kind 6 and ent `-20 + slot`: spot 0 and spot 1 at the map's power-rune spawners (the fog file's, [inputs.md](inputs.md); on the 7.42 map world (-1640, 1112) and (1180, -1216)). It carries our team's record in
 three columns:
 
 | column | meaning |
@@ -97,7 +97,7 @@ It writes a `q` line for a team whenever that team's answers change ([raw-format
 
 ### The grid
 
-- **Cells.** The map is a grid of 64-unit cells (296 x 296 by default, `-Ddotaparse.fowhalf` sets its half-width).
+- **Cells.** The map is a grid of 64-unit cells (296 x 296, the fog file's `N`).
 - **The cell byte.** One byte per cell from the fog map file ([inputs.md](inputs.md)). The low 5 bits (`0x1f`) are the
   height level, and the top three bits are blocker flags: `0x80` a tree, `0x40` and `0x20` two other blocker kinds.
 - **Trees.** A tree's cell has its `0x80` bit cleared while the tree is down. Tree state comes from the replay
@@ -158,6 +158,3 @@ same. They are dropped when a tree within its reach changes.
   stamp offset were chosen by scanning both, in ticks: a lag of one tick and no end offset matched every status and
   event and 99.9-100% of stamps. Lags of 2 and 3 ticks (with offsets 1 and 2) matched the same stamps but missed a few
   status steps.
-
-Without `q` lines (parser run with `-Ddotaparse.runefog=0`) the records follow only rules 1-3; see
-[inputs.md](inputs.md#without-the-fog-file).

@@ -23,7 +23,7 @@ def side(tmp_path):
              m(0.5, 30, "modifier_fountain_aura_buff"),
              m(1.5, 30, "?", a=0)]  # a removal without its addition's name, by (e, ix)
     p = tmp_path / "g.items.jsonl"; p.write_text("\n".join(lines) + "\n")
-    return hero_mods.Side(p)
+    return hero_mods.Side(p, "A")
 
 
 def names(side, t):
@@ -77,7 +77,7 @@ def test_removal_name_ignored(tmp_path, rm_name):
     p = tmp_path / "g.items.jsonl"
     p.write_text("\n".join([m(0.0, 3, AURA, d=0.5), m(0.0, 4, "modifier_tango_heal", d=16.0), m(2.0, 3, rm_name, a=0),
                             m(3.0, 4, rm_name if rm_name != AURA else "modifier_tango_heal", a=0)]) + "\n")
-    side = hero_mods.Side(p)
+    side = hero_mods.Side(p, "A")
     assert AURA in names(side, 1.9) and AURA not in names(side, 2.1)
     assert "modifier_tango_heal" in names(side, 2.9) and "modifier_tango_heal" not in names(side, 3.1)
     assert dict(item_obs.Sidecar(p).effects[5]) == {"modifier_tango_heal": [(0.0, 3.0)]}  # ends at its removal

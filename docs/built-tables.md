@@ -5,9 +5,7 @@ Parquet tables and files below. The conversion turns built directories into the 
 (section 8). The schemas here are the `pa.schema` definitions in `dotaparse/build.py`, `dotaparse/stepdata.py` and
 `dotaparse/obs.py`; the code is the reference.
 
-This document describes the default recipe (`DOTAPARSE_TOWERS=1`, `DOTAPARSE_CLEAN=all`,
-[pipeline.md](pipeline.md#10-the-recipe-and-its-environment-variables)). Every episode is a whole game seen from one side;
-`lm` exists only with the `mask` cleaning rule.
+Every episode is a whole game seen from one side.
 
 Contents
 

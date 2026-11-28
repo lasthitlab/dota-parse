@@ -27,7 +27,7 @@ Contents
 
 ## 1. The fog-of-war map file
 
-The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid. It comes as two map files
+The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid and its rune spawners. They come as three map files
 (`scripts/map_extract.py`'s output), which `scripts/fow_pack.py` packs into one file:
 
 ```bash
@@ -39,12 +39,13 @@ The parser reads the file through `-Ddotaparse.fow=FILE`, gzip-compressed when t
 `dotaparse.parse.Parser` and `scripts/parse.py` pass `--fow`, else `$DOTAPARSE_FOW`, else the shipped `fow.bin.gz` of
 the replay's map.
 
-### The two source files (TABLES_DIR)
+### The three source files (TABLES_DIR)
 
 | file | format |
 |---|---|
 | `blocker_grid.bin` | uint8 `[296 * 296]`, x-major: one byte per 64-unit cell. Bit `0x80` a tree, `0x40` and `0x20` two blocker kinds, `0x1f` (the low 5 bits) the height level. `fow_pack.py` asserts the 296 x 296 size. |
 | `tree_bit_to_cell.json` | `[{"bit", "gx", "gy"}]`: the grid cell of each bit of the replay's tree-state words |
+| `runes.json` | `{"power": [top, bottom], "bounty": [top, bottom]}`: the origins `[x, y, z]` of the map's `dota_item_rune_spawner_powerup` and `dota_item_rune_spawner_bounty` entities |
 
 The per-offset shadow-casting tables (angles and occluder intervals for offsets within +-80 cells, covering vision radii
 up to 64 x 80 = 5120 units) are map-independent and are computed analytically inside `RuneFog.java` at JVM startup.
@@ -55,31 +56,18 @@ The layout is little endian:
 
 | part | content |
 |---|---|
-| magic | `b"FOW2"` |
+| magic | `b"FOW3"` |
 | header | int32 `N` (296), `NTREE` |
 | blocker grid | uint8 `[N * N]` |
 | trees | int32 `[NTREE, 3]`: (bit, gx, gy) |
+| rune spawners | int32 `NSPOT` (4), then float64 `[NSPOT, 3]` (x, y, z): the power spots top and bottom (`RUNE_POWERUP_1`, `_2`), then the bounty spots top and bottom |
 
-The grid's cells are 64 world units. With the default `-Ddotaparse.fowhalf=9472` the grid spans world -9472 to 9472
-on both axes (296 x 64 = 18944).
+The grid's cells are 64 world units, centred on the origin: the 296 x 296 grid spans world -9472 to 9472 on both axes
+(296 x 64 = 18944).
 
-### Without the fog file
-
-Running the parser with `-Ddotaparse.runefog=0` turns rune sight off. No fog file is read and the items sidecars
-have no `q` lines. `dotaparse.parse.Parser` (and so `scripts/parse.py`) always passes a fog file, so to parse without
-one run the JVM directly ([raw-format.md](raw-format.md#6-the-parser-process)).
-
-The rest of the pipeline still runs on such files. The build checks nothing about `q` lines and raises no error, but
-without them no team ever has sight of a spot, so the rune-spot rows' `rst rty rsn` change only through rune spawns
-(the rules in [rune-sight.md](rune-sight.md#2-the-spot-records)):
-
-- every record starts missing;
-- a water rune's spawn makes both records available with type water;
-- a later power rune's spawn makes both unknown.
-
-A record never becomes available through sight, and a pickup never marks it missing. Rune-pickup labels still work,
-because they use the runes' `u` lines. Data built this way does not reproduce what a bot reads from the game, and it
-differs from data built with sight.
+The parser takes the power spots (their areas and the rune association) and the bounty spots (association only) from
+this file, and the build reads the same file (`dotaparse.maps.rune_spots`) for the spot rows' place: `wx wy` and `z`
+are the spawner's x, y and z rounded (the 7.42 map: (-1640, 1112, 41) and (1180, -1216, 57)).
 
 ## 2. The ground-height grid
 
@@ -118,8 +106,9 @@ These come with the dependencies; you do not supply them.
 | Item ids | dotabc `vocab.item_ids()` (`tables/vocab/items.json`) | `items.parquet`, `item_labels.parquet`, `casts.parquet` `iid` (sorted names from 1, 0 unknown) |
 | Modifier vocabulary | dotabc `tables/vocab/modifiers.json` (`names` and the `own` subset) | `mods.parquet` `mod`, and which modifiers are shown on our hero only |
 | Vocabulary hash | dotabc `vocab.vocab_hash()` | `vocab.json`, `meta.json` `input.vocab` |
-| Cast points and behaviour | dotabc `tables/builds/<STATIC_BUILD>/cast_points.json` | `casts.parquet` `beh`, vector-cast detection, datacheck's cast measurements |
-| Hero table | dotabc `tables/builds/<STATIC_BUILD>/units.json` (`heroes`, column 0 `ranged`) | Whether a hero attacks at range, for the cleaning rules' swing targets |
+| Cast points and behaviour | dotabc `tables/builds/<KV_BUILD[set]>/cast_points.json` | `casts.parquet` `beh`, vector-cast detection, datacheck's cast measurements |
+| Hero table | dotabc `tables/builds/<KV_BUILD[set]>/units.json` (`heroes`, column 0 `ranged`) | Whether a hero attacks at range, for the cleaning rules' swing targets |
+| Game values | dotabc `tables/builds/<KV_BUILD[set]>/game.json` (`towers`, `melee`, `range_bonus`) | `units.parquet` towers' `max` and attack stats, `rngb`; `attacks.parquet`'s melee radius and reach |
 | Attack values | dotabc `tables/builds/<KV_BUILD[set]>/units.json` (`heroes`; `units` rows `melee`, `ranged`, `siege`), columns `attack_point`, `projectile_speed`, `ranged` | `units.parquet` `apt` and `proj` of heroes and lane creeps (`dotaparse.vocab.unit_attack`) |
 | Layout constants | dotabc `consts` | imported as they are (`NGROUND`, `MAXU_STORED`, `NDIR`, `RADII`, `ATTACK_ACTS`, `hero_key`) |
 

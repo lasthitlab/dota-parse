@@ -21,7 +21,8 @@
   "0x40": "every cell holding an ent_fow_blocker_node origin, the cell index clamped into the grid",
   "0x20": "a cell not on the grid's outer ring with a 4-neighbour (not diagonal) of strictly lower level",
   "tree bits": "ent_dota_tree entities numbered from 0: first the child lumps in the order of the parent lump's m_childLumps list, each in file order, then the parent lump (default_ents) in file order",
-  "ground.json": "the height cache maps/dota.vhcg at the fog grid's cell corners origin + 64 k, k in 0..N-1, on both axes: a flat coarse cell's height, else its subgrid interpolated bilinearly; rounded to the nearest integer"
+  "ground.json": "the height cache maps/dota.vhcg at the fog grid's cell corners origin + 64 k, k in 0..N-1, on both axes: a flat coarse cell's height, else its subgrid interpolated bilinearly; rounded to the nearest integer",
+  "runes.json": "the origins of the dota_item_rune_spawner_powerup and _bounty entities of the parent lump, each kind ordered by runeposition (top, then bot)"
  },
  "child_lumps": [
   "world_layer_dire_destruction",
@@ -39,6 +40,32 @@
  },
  "trm_records": 2403,
  "trm_prefix_equal": 2394,
+ "runes": {
+  "power": [
+   [
+    -1640.0,
+    1112.0,
+    41.301758
+   ],
+   [
+    1180.0,
+    -1216.0,
+    57.301758
+   ]
+  ],
+  "bounty": [
+   [
+    -996.481567,
+    4431.429688,
+    169.301758
+   ],
+   [
+    595.003418,
+    -4659.990234,
+    169.301758
+   ]
+  ]
+ },
  "fow_blocker_nodes": 393,
  "fow_blocker_cells": 382,
  "meshes": [

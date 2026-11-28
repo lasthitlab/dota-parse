@@ -32,8 +32,8 @@ import java.util.Map;
  *  fog-of-war temp viewers (CDOTAFogOfWarTempViewers m_TempViewerInfo: grid cell, radius, obstructed; an obstructed one
  *  uses its own cell's height level, an unobstructed one sees over everything).
  *
- *  The grid: half-width -Ddotaparse.fowhalf (default 9472, the stock map's 296 x 296 grid; it can be set smaller), cells
- *  of 64 units; viewers are clamped into cells [1, W-2], and the outer ring of cells is never counted as visible.
+ *  The grid: the fog map file's N x N cells of 64 units centred on the origin (the stock map's 296 x 296, -9472 to
+ *  9472); viewers are clamped into cells [1, W-2], and the outer ring of cells is never counted as visible.
  *
  *  The cell byte: the low 5 bits (0x1f) are the height level, the top three bits (0x80, 0x40, 0x20) blocker flags. A
  *  tree's cell has its 0x80 bit cleared while the tree is down (CDOTA_DataRadiant m_bWorldTreeState).
@@ -44,14 +44,16 @@ import java.util.Map;
  *  point is visible. The kind "q" is chosen so that no reader's prefix match picks it up (item_obs takes lines starting
  *  {"k":"r as r lines). */
 final class RuneFog {
-    static final double[][] SPOTS = {{-1640.0, 1112.0}, {1180.0, -1216.0}};  // RUNE_POWERUP_1, _2 (rune_obs.SPOTS)
-    static final double[][] ALL_SPOTS = {{-1640.0, 1112.0}, {1180.0, -1216.0}, {-997.0, 4431.0}, {595.0, -4660.0}};
+    // the rune spawners of the fog map file: SPOTS the two power spots (top, bottom: RUNE_POWERUP_1, _2), ALL_SPOTS them
+    // and the two bounty spots, each {x, y}
+    static final double[][] SPOTS, ALL_SPOTS;
     static final double AREA = 100.0, ASSOC = 400.0;
     static final float FROM = -10f;
     static final int FULLP = 0xFFFF, WIN = 8;
 
     // the fog map (-Ddotaparse.fow, gzip-compressed when its name ends .gz), loaded once per JVM. Layout, little-endian:
-    // int magic "FOW2", int N (grid side), int nt (trees); N * N cell bytes; nt trees (int state bit, int gx, int gy).
+    // int magic "FOW3", int N (grid side), int nt (trees); N * N cell bytes; nt trees (int state bit, int gx, int gy);
+    // int ns (4) rune spawners (double x, y, z): the power spots top and bottom, then the bounty spots.
     // The per-offset occluder intervals (within +-CROP cells) are computed analytically at startup from circle-tangent
     // cell geometry.
     static final int CROP = 80, S = 2 * CROP + 1;
@@ -68,14 +70,19 @@ final class RuneFog {
     }
     static {
         String path = System.getProperty("dotaparse.fow");
-        if (path == null) throw new IllegalStateException("-Ddotaparse.fow=FILE (the fog map file, docs/inputs.md) is required; -Ddotaparse.runefog=0 skips rune sight");
+        if (path == null) throw new IllegalStateException("-Ddotaparse.fow=FILE (the fog map file, docs/inputs.md) is required");
         try (InputStream f = new java.io.FileInputStream(path); InputStream in0 = path.endsWith(".gz") ? new java.util.zip.GZIPInputStream(f) : f) {
             ByteBuffer b = ByteBuffer.wrap(new DataInputStream(in0).readAllBytes()).order(ByteOrder.LITTLE_ENDIAN);
-            if (b.getInt() != 0x32574f46) throw new IOException(path + ": bad magic (expected FOW2)");
+            if (b.getInt() != 0x33574f46) throw new IOException(path + ": bad magic (expected FOW3)");
             N = b.getInt(); int nt = b.getInt();
             BLOCKER = new byte[N * N]; b.get(BLOCKER);
             TREE_BIT = new int[nt]; TREE_GX = new int[nt]; TREE_GY = new int[nt];
             for (int i = 0; i < nt; ++i) { TREE_BIT[i] = b.getInt(); TREE_GX[i] = b.getInt(); TREE_GY[i] = b.getInt(); }
+            int ns = b.getInt();
+            if (ns != 4) throw new IOException(path + ": " + ns + " rune spawners (expected 4)");
+            ALL_SPOTS = new double[ns][];
+            for (int i = 0; i < ns; ++i) { ALL_SPOTS[i] = new double[]{b.getDouble(), b.getDouble()}; b.getDouble(); }
+            SPOTS = new double[][]{ALL_SPOTS[0], ALL_SPOTS[1]};
         } catch (IOException e) { throw new UncheckedIOException(e); }
         int nr = S * S;
         R_ANG = new double[nr]; R_A0 = new double[nr]; R_A1 = new double[nr]; R_B0 = new double[nr]; R_B1 = new double[nr];
@@ -95,25 +102,23 @@ final class RuneFog {
         }
     }
 
-    final double o; final int W, H, off;
+    final double o; final int W, H;
     private final byte[] blk;
     private final int[] treeCell, treeBit;  // the trees inside this grid: cell gx * H + gy, their state bit
     private final long[] words = new long[256];
     private boolean wordsInit;
     // each spot's target window: cells sx - WIN .. sx + WIN (memo index), its area box's cells
     private final int[] wx0 = new int[2], wy0 = new int[2], bx0 = new int[2], bx1 = new int[2], by0 = new int[2], by1 = new int[2];
-    int evals, evalsFull, viewersBuilt, capped; long nsTree, nsView, nsTemp, nsRefresh;
 
     RuneFog() {
-        double half = Double.parseDouble(System.getProperty("dotaparse.fowhalf", "9472"));
-        o = -half; W = H = (int) Math.round(2 * half / 64); off = (int) Math.round((o + 9472.0) / 64);
+        o = -32.0 * N; W = H = N;
         blk = new byte[W * H];
-        for (int gx = 0; gx < W; ++gx) System.arraycopy(BLOCKER, (gx + off) * N + off, blk, gx * H, H);
+        for (int gx = 0; gx < W; ++gx) System.arraycopy(BLOCKER, gx * N, blk, gx * H, H);
         int n = 0;
-        for (int i = 0; i < TREE_BIT.length; ++i) if (in(TREE_GX[i] - off, TREE_GY[i] - off)) n++;
+        for (int i = 0; i < TREE_BIT.length; ++i) if (in(TREE_GX[i], TREE_GY[i])) n++;
         treeCell = new int[n]; treeBit = new int[n]; n = 0;
         for (int i = 0; i < TREE_BIT.length; ++i) {
-            int gx = TREE_GX[i] - off, gy = TREE_GY[i] - off;
+            int gx = TREE_GX[i], gy = TREE_GY[i];
             if (in(gx, gy)) { treeCell[n] = gx * H + gy; treeBit[n++] = TREE_BIT[i]; }
         }
         for (int k = 0; k < 2; ++k) {
@@ -157,9 +162,8 @@ final class RuneFog {
             else { s[n] = a; e[n] = tau; p[n++] = pr; s[n] = 0.0; e[n] = b; p[n++] = pr; }
         }
         private void build() {
-            s = new double[256]; e = new double[256]; p = new int[256]; n = 0; viewersBuilt++;
+            s = new double[256]; e = new double[256]; p = new int[256]; n = 0;
             int h = Math.min(half, CROP);
-            if (h < half) capped++;
             for (int dx = -h; dx <= h; ++dx) { int x = gx + dx; if (x < 0 || x >= W) continue;
                 for (int dy = -h; dy <= h; ++dy) { int y = gy + dy; if (y < 0 || y >= H || dx * dx + dy * dy > r2) continue;
                     int c = blk[x * H + y] & 0xff, fl = c & 0xe0; if (fl == 0) continue;
@@ -337,7 +341,7 @@ final class RuneFog {
             for (int i = 0; i < treeBit.length; ++i) {
                 int b = treeBit[i];
                 if ((b >> 6) != w || ((diff >>> (b & 63)) & 1L) == 0) continue;
-                int c = treeCell[i], base = BLOCKER[(c / H + off) * N + c % H + off] & 0xff;
+                int c = treeCell[i], base = BLOCKER[(c / H) * N + c % H] & 0xff;
                 boolean alive = ((v >>> (b & 63)) & 1L) == 1L;
                 byte nb = (byte) (alive ? base : base & 0x7f);
                 if (blk[c] == nb) continue;
@@ -357,7 +361,7 @@ final class RuneFog {
         if (rules == null || t < FROM) return;
         int frame = num(rules, fpFrame, -1);
         if (frame >= 0 ? frame == lastFrame : tick - lastTick < 2) return;
-        lastFrame = frame; lastTick = tick; evals++;
+        lastFrame = frame; lastTick = tick;
         for (Integer ix : runeNew) {  // a new rune's place (its first tick: its body set)
             Entity r = es.getByIndex(ix);
             if (r == null) continue;
@@ -368,7 +372,7 @@ final class RuneFog {
             if (best < 2 && bd <= ASSOC) runes.put(ix, new double[] {x, y, best});
         }
         runeNew.clear();
-        long T0 = System.nanoTime(); trees(); long T1 = System.nanoTime(); nsTree += T1 - T0;
+        trees();
         int tod = num(rules, fpTod, -1);
         boolean day = tod < 0 || (tod / 65536.0 >= 0.25 && tod / 65536.0 < 0.75);
         // the targets: each spot's area box cells, the runes' cells
@@ -412,9 +416,7 @@ final class RuneFog {
             if ((was || eNear[ix]) && sig != ((long) eTeam[ix] << 56 ^ (long) eR[ix] << 55 ^ (long) eDay[ix] << 40 ^ (long) eNight[ix] << 24 ^ eGx[ix] << 12 ^ eGy[ix])) any = true;
         }
         if (tvDirty) { tvDirty = false; tvList = temps(); }
-        long T3 = System.nanoTime(); nsRefresh += T3 - T1; T1 = T3;
         if (!any) return;
-        evalsFull++;
         for (int team = 2; team <= 3; ++team) {
             boolean[] area = new boolean[2]; boolean[] pt = new boolean[nr];
             int left = 2 + nr;
@@ -428,12 +430,10 @@ final class RuneFog {
                 if (v == null || v.dead || v.gx != eGx[ix] || v.gy != eGy[ix] || v.radius != r || v.vh != vh) eView[ix] = v = view(eGx[ix], eGy[ix], r, vh);
                 left = look(v, area, pt, rx, ry, rk, left);
             }
-            long T2 = System.nanoTime(); nsView += T2 - T1;
             for (int[] q : tvList) {
                 if (left <= 0) break;
                 if (q[0] == team) left = look(view(q[1], q[2], q[3], q[4] != 0 ? blk[q[1] * H + q[2]] : 0x1f), area, pt, rx, ry, rk, left);
             }
-            T1 = System.nanoTime(); nsTemp += T1 - T2;
             StringBuilder s = new StringBuilder();
             s.append("\"a\":[").append(area[0] ? 1 : 0).append(',').append(area[1] ? 1 : 0).append("],\"r\":[");
             for (int q = 0; q < nr; ++q) { if (q > 0) s.append(','); s.append('[').append(rEnt[q]).append(',').append(pt[q] ? 1 : 0).append(']'); }

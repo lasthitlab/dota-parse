@@ -20,7 +20,7 @@ Tables (each keyed by ep and step; "ent" is the unit column's code: -1 our hero,
                        0 for non-heroes
                  bdp   a tier 2+ tower's backdoor protection (backdoor(): no enemy creep within 900 for 15 s; the bot
                        API does not list it, so it is derived for both sides); 0 for non-towers and tier 1 towers,
-                       which have none. DOTAPARSE_TOWERS=1 adds the mid T1 / T2 tower rows (obs.TOWER).
+                       which have none. The mid T1 / T2 towers have rows (obs.TOWER).
                  wx wy wfx wfy wsx wsy (world position, facing x 100, shot target minus position:
                        obs.WORLD_COLS); fog (their hero's row kept from its last sighting: steps since, 0 on a seen row;
                        cleared on its death; a remembered row has seen 0, no activity, attack or launches, and its
@@ -78,8 +78,7 @@ Tables (each keyed by ep and step; "ent" is the unit column's code: -1 our hero,
                  with no 30 before it has no row (counted).
 
 A PICKUP_RUNE click on a rune at a power spot becomes an attack label on that spot's row (the attack repeat rule
-then applies to it). DOTAPARSE_CLEAN selects clean_labels' rules (stophold, rep, amove, implicit, mask; "all", the
-default, for every rule), applied after the pickups, wind-up repeats and attack repeats; mask adds steps.lm (1: no type,
+then applies to it). Every clean_labels rule runs (stophold, rep, amove, implicit, mask), applied after the pickups, wind-up repeats and attack repeats; mask adds steps.lm (1: no type,
 cell or target loss). The active rules and their counts are written to flags.
 
 Usage:
@@ -109,9 +108,9 @@ from dotaparse import clean_labels, hero_mods, item_obs, maps, obs, rune_obs, st
 from dotaparse.lane import _hero_name, load
 
 UNTIL = float(os.environ.get("DOTAPARSE_UNTIL", "360"))  # the horizon (s; the parse runs to 360)
-CAST = vocab.CAST
 ABILITIES = vocab.ABILITIES
-assert ABILITIES == sorted(set(ABILITIES)) and set(ABILITIES) <= set(CAST), "the ability vocabulary: not sorted unique, or a name without a cast points entry"
+assert ABILITIES == sorted(set(ABILITIES)) and all(set(ABILITIES) <= set(vocab.cast_points(k)) for k, _, _ in vocab.KVS), \
+    "the ability vocabulary: not sorted unique, or a name without a cast points entry"
 AB_ID = {n: i + 1 for i, n in enumerate(ABILITIES)}
 BEH = {"NO_TARGET": 1, "UNIT_TARGET": 2, "POINT": 4, "AOE": 8, "CHANNELLED": 16, "TOGGLE": 32, "AUTOCAST": 64, "PASSIVE": 128,
        "VECTOR_TARGETING": 256, "IMMEDIATE": 512, "DIRECTIONAL": 1024}
@@ -204,7 +203,7 @@ def cast_cols(o: dict, ab: "Abil", ours: int, them: int, item_names: dict, ids: 
 
     Args:
         o: the click dict (obs.Demo.orders).
-        ab: the game's abilities.
+        ab: the game's abilities (ab.kvs: its KV set, for the behaviour bits).
         ours, them: our hero's and their hero's entities.
         item_names: our hero's item entity -> name.
         ids: item name -> id (vocab.load_ids).
@@ -219,7 +218,7 @@ def cast_cols(o: dict, ab: "Abil", ours: int, them: int, item_names: dict, ids: 
     px, py = o.get("pos", (0, 0)) if o["ty"] == 5 else (0, 0)
     iid = ids.get(item_names.get(o["ab"], ""), 0) if hit is None else 0  # the clicked item's id (vocab.load_ids; 0 unknown)
     wpx, wpy = o.get("wpos", (0, 0)) if o["ty"] == 5 else (0, 0)
-    return (slot, AB_ID.get(name, 0), int(hit is None), obs.i16(tgt), obs.i16(px), obs.i16(py), beh(name), iid, obs.i16(wpx), obs.i16(wpy), name)
+    return (slot, AB_ID.get(name, 0), int(hit is None), obs.i16(tgt), obs.i16(px), obs.i16(py), beh(name, ab.kvs), iid, obs.i16(wpx), obs.i16(wpy), name)
 
 
 def _clean_rewrite(o: dict, rules) -> dict:
@@ -308,27 +307,24 @@ VEC_COLS = ("ep", "step", "slot", "ab", "px", "py", "vx", "vy", "wpx", "wpy", "w
 VEC_ORDER, VEC_PAIR_S = 30, 0.25  # DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION; its pairing window before the cast_pos click (s)
 
 
-TOWERS = os.environ.get("DOTAPARSE_TOWERS", "1") == "1"  # the mid T1 and T2 towers' rows (obs.TOWER)
 # the whole-game unit columns after bdp (world frame, fog memory, vitals, rune spot records) and ground columns
 WHOLE_UCOLS = obs.WORLD_COLS + ("fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")
 WHOLE_GCOLS = tuple(f"w{i}" for i in range(32)) + ("tod", "alive")
-CLEAN = clean_labels.active()  # DOTAPARSE_CLEAN's rules (module docstring)
+CLEAN = frozenset(clean_labels.RULES)  # every cleaning rule (module docstring)
 LANE_SKIP = frozenset({b"b", b"lh", b"wv", b"d"})  # lane line kinds the build never reads, so lane.load does not parse them
-_KV_HEROES: dict = {}
 
 
-def ranged_of(cls: str) -> bool | None:
-    """Whether a hero class attacks at range, from dotabc's per-build hero table.
+def ranged_of(cls: str, kvs: str) -> bool | None:
+    """Whether a hero class attacks at range, from dotabc's hero table of the game's KV set.
 
     Args:
         cls: the networked class name (CDOTA_Unit_Hero_*).
+        kvs: the game's KV set (vocab.kv_set of its build).
 
     Returns:
         True ranged, False melee, None when the hero is not in the table.
     """
-    if not _KV_HEROES:
-        _KV_HEROES.update(vocab.hero_rows())
-    r = _KV_HEROES.get(_hero_name({"class": cls}).removeprefix("npc_dota_hero_"))
+    r = vocab.hero_rows(kvs).get(_hero_name({"class": cls}).removeprefix("npc_dota_hero_"))
     return None if r is None else bool(r[0])
 
 
@@ -425,9 +421,9 @@ def on_at(iv: list, t: float) -> bool:
     return any(a <= t < b for a, b in iv)
 
 
-def beh(name: str) -> int:
-    """An ability's behaviour bits (BEH) from the cast-point table's behavior string; 0 for an unknown name."""
-    b = CAST.get(name, {}).get("behavior", "")
+def beh(name: str, kvs: str) -> int:
+    """An ability's behaviour bits (BEH) from the KV set's cast-point table's behavior string; 0 for an unknown name."""
+    b = vocab.cast_points(kvs).get(name, {}).get("behavior", "")
     return sum(v for k, v in BEH.items() if f"DOTA_ABILITY_BEHAVIOR_{k}" in b)
 
 
@@ -695,7 +691,7 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
                 skipped["excluded"] = skipped.get("excluded", 0) + 1
                 continue
             lane_p, abil_p = d / f"{g['id']}.jsonl", d / f"{g['id']}.abil.jsonl"
-            data = load(lane_p, LANE_SKIP | (frozenset() if CLEAN else {b"ov"}))  # (ov: only the cleaning reads it)
+            data = load(lane_p, LANE_SKIP)
             if not clock_ok(data["frames"]):
                 skipped["clock"] = skipped.get("clock", 0) + 1
                 continue
@@ -714,26 +710,27 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             ab = Abil(abil_p)
             items_p = d / f"{g['id']}.items.jsonl"
             isrc = hero_mods.ItemsFile(items_p)  # read once, each line parsed once, shared by its four readers
-            side = hero_mods.Side(items_p, isrc)  # side.inst: the alive instances of mods.parquet and mods_inst.parquet
+            if g.get("build") is None:
+                raise ValueError(f"{g['id']}: no build in {d / 'manifest'} (its KV set and map pick the game values)")
+            kvs, ground, spots = vocab.kv_set(g["build"]), maps.ground_file(g["build"]), maps.rune_spots(g["build"])
+            side = hero_mods.Side(items_p, kvs, isrc)  # side.inst: the alive instances of mods.parquet and mods_inst.parquet
             # the game's other readers ride on ab, keeping the yielded tuple's shape: modifiers / range, inventory,
             # orders
             ab.side, ab.isc = side, item_obs.Sidecar(items_p, isrc)
             # the frame times and cast orders item_obs.episode_rows needs, from the lane file already loaded
             ab.lane_bits = ([f["t"] for f in data["frames"]],
                             [o for o in data["ev"].get("o", []) if o["type"] in item_obs.CAST_ORDERS and o.get("ab", -1) > 0])
-            ab.runes, ab.vit = rune_obs.Runes(items_p, isrc), Vitals(items_p, isrc)
+            ab.spots, ab.kvs = spots[0], kvs  # the power spots' (x, y, z), for their rows; the KV set
+            ab.runes, ab.vit = rune_obs.Runes(items_p, spots, isrc), Vitals(items_p, isrc)
             ab.kills = data["ev"].get("k", [])  # for kills.parquet
-            if CLEAN:  # what clean_labels needs for each hero's swings and releases (built lazily per hero)
-                ab.lane_ev, ab.classes, ab.hev = data["ev"], {e: h["class"] for e, h in data["heroes"].items()}, {}
+            # what clean_labels needs for each hero's swings and releases (built lazily per hero)
+            ab.lane_ev, ab.classes, ab.hev = data["ev"], {e: h["class"] for e, h in data["heroes"].items()}, {}
             split, fold = split_of(g["id"])
-            if g.get("build") is None:
-                raise ValueError(f"{g['id']}: no build in {d / 'manifest'} (its KV set picks the attack values)")
-            kvs, ground = vocab.kv_set(g["build"]), maps.ground_file(g["build"])
             orders = data["ev"].get("o", [])
             for team in (2, 3):
                 if heroes and pair[team] not in heroes:
                     continue
-                demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=TOWERS, data=data, kvs=kvs, ground=ground)
+                demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=True, data=data, kvs=kvs, ground=ground)
                 yield ({**obs.horn_fields(str(g["id"]), pair[team], 0.0, offset), "match": str(g["id"]), "order_dt": 0.0,
                         "pov": "rad" if team == 2 else "dire", "hero": pair[team], "them": pair[5 - team], "fold": fold,
                         "split": split}, demo, orders, ab)
@@ -745,7 +742,7 @@ def whole_units(a: dict, ucols: tuple, schema, rune_row: list):
     Args:
         a: a split's accumulator: "U" the episodes' unit columns, "XW" their WHOLE_UCOLS arrays [rows, len(WHOLE_UCOLS)]
             int64, "FOG" the remembered rows [k, 3] int64 (source row, step, fog), "RUNE" per episode (ep, steps int64
-            [s], records int64 [s, NSPOT, 3] of (rst, rty, rsn), the spots' lane x y).
+            [s], records int64 [s, NSPOT, 3] of (rst, rty, rsn), the spots' lane x y, the spots' map (x, y, z)).
         ucols: all unit column names.
         schema: the units' Arrow schema.
         rune_row: the default values of a rune spot's row, per column.
@@ -766,15 +763,15 @@ def whole_units(a: dict, ucols: tuple, schema, rune_row: list):
     n = sum(len(r[1]) for r in RS) * K
     R = [np.full(n, v, np.int64) for v in rune_row]
     if RS:
-        R[ix["ep"]] = np.concatenate([np.full(len(st) * K, ep) for ep, st, _, _ in RS])
-        R[ix["step"]] = np.concatenate([np.repeat(st, K) for _, st, _, _ in RS])
+        R[ix["ep"]] = np.concatenate([np.full(len(st) * K, ep) for ep, st, _, _, _ in RS])
+        R[ix["step"]] = np.concatenate([np.repeat(st, K) for _, st, _, _, _ in RS])
         R[ix["ent"]] = np.tile(RUNE_ENT + np.arange(K), n // K)
         for c, j in (("rst", 0), ("rty", 1), ("rsn", 2)):
-            R[ix[c]] = np.concatenate([rr[:, :, j].ravel() for _, _, rr, _ in RS])
-        R[ix["x"]] = np.concatenate([np.tile(lxy[0::2], len(st)) for _, st, _, lxy in RS])
-        R[ix["y"]] = np.concatenate([np.tile(lxy[1::2], len(st)) for _, st, _, lxy in RS])
-        for c, v in (("z", rune_obs.SPOT_Z), ("wx", [s[0] for s in rune_obs.SPOTS]), ("wy", [s[1] for s in rune_obs.SPOTS])):
-            R[ix[c]] = np.tile(np.asarray(v, np.int64), n // K)
+            R[ix[c]] = np.concatenate([rr[:, :, j].ravel() for _, _, rr, _, _ in RS])
+        R[ix["x"]] = np.concatenate([np.tile(lxy[0::2], len(st)) for _, st, _, lxy, _ in RS])
+        R[ix["y"]] = np.concatenate([np.tile(lxy[1::2], len(st)) for _, st, _, lxy, _ in RS])
+        for c, j in (("wx", 0), ("wy", 1), ("z", 2)):  # the map's spawner place (z: its ground, the u lines' z)
+            R[ix[c]] = np.concatenate([np.tile([int(round(s[j])) for s in sp], len(st)) for _, st, _, _, sp in RS])
     T = pa.concat_tables([T, Tf, pa.table({c: pa.array(r, f.type) for c, r, f in zip(ucols, R, schema)}, schema=schema)])
     return T.take(np.lexsort((T["step"].to_numpy(), T["ep"].to_numpy())))
 
@@ -838,10 +835,8 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
     for c, v in (("tgt", -1), ("lage", obs.LAGE_MAX), ("kind", obs.RUNE), ("rty", -1)):
         rune_row[ix[c]] = v
     sec = UNTIL
-    MASK = "mask" in CLEAN
-    scols = stepdata.STEP_COLS + ("wpx", "wpy") + (("lm",) if MASK else ())
-    if MASK:
-        ssch = pa.schema(list(ssch) + [pa.field("lm", pa.uint8())])
+    scols = stepdata.STEP_COLS + ("wpx", "wpy", "lm")
+    ssch = pa.schema(list(ssch) + [pa.field("lm", pa.uint8())])
     ccols = CAST_COLS + ("wpx", "wpy")
     # the label sources
     scols = scols + ("rk", "tc", "nu", "seq")
@@ -930,7 +925,8 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         # the spots' records as an array [steps, NSPOT, 3], merged in whole_units; sight from our team's q lines, rec
         # starting fresh at the episode's first step
         rr = np.array([rune_obs.spots(fs[s_]["t"], ab.runes, demo.us, rec) for s_ in rs_], np.int64).reshape(len(rs_), NSPOT, 3)
-        a["RUNE"].append((ep, np.asarray(rs_, np.int64), rr, [obs.i16(v) for k in range(NSPOT) for v in demo.lane(*rune_obs.SPOTS[k])]))
+        a["RUNE"].append((ep, np.asarray(rs_, np.int64), rr, [obs.i16(v) for k in range(NSPOT) for v in demo.lane(*ab.spots[k][:2])],
+                          ab.spots))
         a["fog_rows"] = a.get("fog_rows", 0) + len(fog)
         gst = grounds[:, 1].tolist()
         hw = [next(h for h in fs[s_]["h"] if h[0] == demo.ours) for s_ in gst]
@@ -966,23 +962,23 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         a["attack_repeats"] = a.get("attack_repeats", 0) + sum(rep)
         fates.update((o["cid"], stepdata.FATE["attack_rep"]) for o, r in zip(od, rep) if r)
         od = [o for o, r in zip(od, rep) if not r]
-        if CLEAN:  # clean_labels' rules on the hero's clicks, with its swings for the inserted attack labels
-            hev = ab.hev.get(demo.ours)
-            if hev is None:
-                hev = ab.hev[demo.ours] = clean_labels.HeroEvents.of(ab.lane_ev, demo.ours, ranged_of(ab.classes[demo.ours]))
-            present = set(zip(u_step.tolist(), u_ent.tolist())) | {(s_, -2) for _, s_ in fog}
-            before = {o["cid"] for o in od}
-            od, cst = clean_labels.clean(od, hev, clean_ctx(demo, x["start"], present, n), CLEAN)
-            a["clean"] = a.get("clean", Counter()) + cst
-            fates.update((c, stepdata.FATE["clean_rep"]) for c in before - {o["cid"] for o in od if "cid" in o})
-            for o in od:
-                if "ins" in o:  # an inserted attack: its time is the swing's start
-                    o.update(rk=RK[f"{o['ins']}_attack"], tc=_tc(o["t_click"], x["start"], o["dt"]), nu=0, seq=0)
-                elif o["ty"] == 21 and o["order"] == "hold":
-                    o["rk"] = RK["stop_hold"]
-                elif o.get("amove"):
-                    o["rk"] = RK["amove_move"]
-        sr = list(stepdata.step_rows(ep, {"frames": [{"creeps": []}]}, od, n, MASK, src=True, fate=fates))
+        # clean_labels' rules on the hero's clicks, with its swings for the inserted attack labels
+        hev = ab.hev.get(demo.ours)
+        if hev is None:
+            hev = ab.hev[demo.ours] = clean_labels.HeroEvents.of(ab.lane_ev, demo.ours, ranged_of(ab.classes[demo.ours], ab.kvs))
+        present = set(zip(u_step.tolist(), u_ent.tolist())) | {(s_, -2) for _, s_ in fog}
+        before = {o["cid"] for o in od}
+        od, cst = clean_labels.clean(od, hev, clean_ctx(demo, x["start"], present, n), CLEAN)
+        a["clean"] = a.get("clean", Counter()) + cst
+        fates.update((c, stepdata.FATE["clean_rep"]) for c in before - {o["cid"] for o in od if "cid" in o})
+        for o in od:
+            if "ins" in o:  # an inserted attack: its time is the swing's start
+                o.update(rk=RK[f"{o['ins']}_attack"], tc=_tc(o["t_click"], x["start"], o["dt"]), nu=0, seq=0)
+            elif o["ty"] == 21 and o["order"] == "hold":
+                o["rk"] = RK["stop_hold"]
+            elif o.get("amove"):
+                o["rk"] = RK["amove_move"]
+        sr = list(stepdata.step_rows(ep, {"frames": [{"creeps": []}]}, od, n, True, src=True, fate=fates))
         # the same rows with the clicks' world points
         sw = list(stepdata.step_rows(ep, {"frames": [{"creeps": []}]}, [{**o, "pos": o["wpos"]} if "wpos" in o else o for o in od], n))
         assert [r[:4] for r in sr] == [r[:4] for r in sw], "build: world labels not the lane's"
@@ -1008,7 +1004,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
             c_ = cast_cols(o, ab, demo.ours, demo.them, item_names, ids)
             slot, name, hit = c_[0], c_[10], None if c_[2] else True
             a["C"].append((ep, step, float(o["dt"]), o["ty"]) + c_[:8] + c_[8:10] + cast_src(o, clicks_all))
-            if o["ty"] == 5 and hit is not None and beh(name) & BEH["VECTOR_TARGETING"]:  # vecs.parquet: pair with its vector order
+            if o["ty"] == 5 and hit is not None and beh(name, ab.kvs) & BEH["VECTOR_TARGETING"]:  # vecs.parquet: pair with its vector order
                 v = o.get("_vec")
                 a["vec_casts"] = a.get("vec_casts", 0) + 1
                 if v is None or "pos" not in o:
@@ -1060,14 +1056,14 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         (o / "episodes.json").write_text(json.dumps(a["E"]))
         (o / "flags").write_text(f"dotaparse.build: whole games true 0-{UNTIL:.0f} s from the horn, both mid sides, abil + casts tables, wind-up repeat casts and attack repeats dropped; mods (dotabc modifier vocabulary), units.rngb, items + item_labels (item_obs)\n"
                                  + "whole game: world columns, fog memory, vitals, rune spots, pickups as attacks\n"
-                                 + (f"clean: {','.join(r for r in clean_labels.RULES if r in CLEAN)} (dotaparse.clean_labels); {json.dumps(dict(sorted(a.get('clean', {}).items())))}\n" if CLEAN else ""))
+                                 + f"clean: {','.join(r for r in clean_labels.RULES if r in CLEAN)} (dotaparse.clean_labels); {json.dumps(dict(sorted(a.get('clean', {}).items())))}\n")
         (o / "skipped_games.json").write_text(json.dumps(skipped) + "\n")  # the games left out, by reason, over both splits
         vocab.write(o)  # the vocabularies' hash: the conversion and the trainer refuse data built with another
         print(f"{s}: {len(a['E'])} episodes ({a['skipped']} empty episodes skipped), {sum(e['steps'] for e in a['E'])} steps, "
               f"{a['nU'] + sum(len(f) for f in a['FOG']) + sum(r[2].size // 3 for r in a['RUNE'])} unit rows, {len(a['S'])} labelled, {len(a['A'])} ability rows, {len(a['C'])} casts, {len(a['M'])} modifier rows, {len(a['IR'])} item spans, {len(a['IL'])} item uses ({a.get('windup_repeats', 0)} wind-up repeat clicks, {a.get('attack_repeats', 0)} attack repeat clicks dropped)" + f"; games skipped {skipped}"
               + f"; vector casts {a.get('vec_casts', 0)} ({a.get('vec_unpaired', 0)} without a vector order: no vecs row)"
               + f"; {a.get('fog_rows', 0)} fog rows, {a.get('pickups', 0)} rune pickup clicks as attacks"
-              + (f"; clean {sorted(CLEAN)}: {dict(sorted(a.get('clean', {}).items()))}" if CLEAN else ""))
+              + f"; clean {sorted(CLEAN)}: {dict(sorted(a.get('clean', {}).items()))}")
 
 
 def main(argv: list[str] | None = None) -> None:

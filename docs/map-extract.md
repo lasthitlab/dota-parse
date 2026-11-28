@@ -114,10 +114,11 @@ more records at the file's end that are no tree entity.
 |---|---|
 | `blocker_grid.bin` | uint8 `[296 * 296]` (section 4) |
 | `tree_bit_to_cell.json` | `[{"bit", "gx", "gy"}]` (section 5) |
+| `runes.json` | `{"power": [top, bottom], "bounty": [top, bottom]}`: the origins `[x, y, z]` of the parent lump's `dota_item_rune_spawner_powerup` and `dota_item_rune_spawner_bounty` entities, each kind ordered by its `runeposition` key (`top`, then `bot`); one of each is required |
 | `ground.json` | `{"origin": -9472, "step": 64, "cells": 296, "rows": ...}`: `rows[gy][gx]` is the height cache's ground height, rounded to an integer, at the cell corner `(-9472 + 64 gx, -9472 + 64 gy)` (section 3; [inputs.md](inputs.md#2-the-ground-height-grid)) |
-| `meta.json` | The archive's sha256, the VRF version, the grid, the constants (level offset 96, tolerance 0.01, the step height and where it comes from), the rules as text, and counts: trees per lump, `.trm` agreement, blocker nodes and cells, the meshes and which are used, cells without collision surface, the height cache vs the surface at the ground grid's points, the flag histogram |
+| `meta.json` | The archive's sha256, the VRF version, the grid, the constants (level offset 96, tolerance 0.01, the step height and where it comes from), the rules as text, and counts: trees per lump, `.trm` agreement, blocker nodes and cells, the meshes and which are used, cells without collision surface, the height cache vs the surface at the ground grid's points, the flag histogram, the rune spawners |
 
-`python scripts/fow_pack.py OUT FOW.bin` packs the first two into the parser's fog file ([inputs.md](inputs.md)).
+`python scripts/fow_pack.py OUT FOW.bin` packs `blocker_grid.bin`, `tree_bit_to_cell.json` and `runes.json` into the parser's fog file ([inputs.md](inputs.md)).
 
 ## 7. The shipped map data
 
@@ -125,7 +126,7 @@ more records at the file's end that are no tree entity.
 
 | file | made from |
 |---|---|
-| `fow.bin.gz` | `fow_pack.py` of `blocker_grid.bin` and `tree_bit_to_cell.json`, then `gzip -n -9` |
+| `fow.bin.gz` | `fow_pack.py` of `blocker_grid.bin`, `tree_bit_to_cell.json` and `runes.json`, then `gzip -n -9` |
 | `ground.json.gz` | `ground.json`, `gzip -n -9` |
 | `meta.json` | `meta.json` |
 

@@ -47,15 +47,18 @@ The combat log has no creep-on-creep hits, so melee pairs come from blood impact
 tick, the direction the hit came from) on a unit of the frames is explained by an attack landing at offset -2..+2 ticks
 from the impact. The attack must come from an enemy melee creep or a hero:
 
-- within 350 of the unit hit;
+- within the melee radius of the unit hit (350 on 7.42);
 - in the hit's direction: the cosine between the attacker's offset and the hit direction below -0.8;
 - for a hero, only if the combat log has a hero's right-click hit within 2 ticks.
 
 The match is one-to-one, because an attack lands once. It is greedy by cost:
 
 ```
-cost = offset class (0 ticks: 0, +2 ticks: 1, otherwise 3) + distance / 1000 (+1 beyond 150)
+cost = offset class (0 ticks: 0, +2 ticks: 1, otherwise 3) + distance / 1000 (+1 beyond the melee reach, 150 on 7.42)
 ```
+
+Both distances come from the game's KV set (dotabc `game.json` `melee`): the reach is the melee creep's attack range
+plus 50 (hull slack), the radius the largest melee attack range of the heroes and the melee creep plus 50.
 
 Impacts with no melee candidate are ranged hits: their projectile gives the pair.
 
@@ -113,8 +116,6 @@ The numbers below are the ones written in the code's docstrings and comments.
 | `impacts with candidates, unmatched, target unlabelled` | Of those, the impacts whose target has no span at that time: the labels actually lost |
 | `melee swings filled by the front rule` | Rule 3 rows |
 | `tower spans` | Rule 2 rows |
-
-`python -m dotaparse.attacks stats LANE_FILE` prints the same counts for one game, plus the attacks by `how`.
 
 ## 5. Attack clicks are a different thing
 

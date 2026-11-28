@@ -15,15 +15,13 @@ import json
 from pathlib import Path
 
 from dotabc import vocab as _dv
-from dotabc.consts import BUILDS, STATIC_BUILD, VOCAB
+from dotabc.consts import BUILDS, VOCAB
 
 FILE = "vocab.json"
 ABILITIES: list[str] = json.loads((VOCAB / "abilities.json").read_text())["names"]
-# behaviour flags and cast points by ability name, of the build the inputs describe (dotabc's STATIC_BUILD)
-CAST: dict = json.loads((BUILDS / STATIC_BUILD / "cast_points.json").read_text())["abilities"]
-_UNITS: dict = {}
 _MODS: list = []
 _ATTACK: dict = {}
+_TABLES: dict = {}
 
 # the static KV set of a game build: the builds whose static values (ability, hero and unit KV) differ. Builds 6980-6993
 # use set A, 6995-6997 set B (dotabc.inputs' KV sets). KV_BUILD names the dotabc tables of each set
@@ -31,6 +29,28 @@ _ATTACK: dict = {}
 KVS = (("A", 6980, 6993), ("B", 6995, 6997))
 KV_BUILD = {"A": "6987", "B": "6997"}
 CREEP_ROW = {"m": "melee", "r": "ranged", "s": "siege"}  # obs.KIND_LETTER's creep letters -> dotabc's units-table rows
+
+
+def table(kvs: str, name: str) -> dict:
+    """A KV set's dotabc table file (builds/<KV_BUILD>/<name>), read once.
+
+    Args:
+        kvs: a KV set name (KVS).
+        name: the file: units.json, cast_points.json, game.json, ...
+    """
+    if (kvs, name) not in _TABLES:
+        _TABLES[kvs, name] = json.loads((BUILDS / KV_BUILD[kvs] / name).read_text())
+    return _TABLES[kvs, name]
+
+
+def cast_points(kvs: str) -> dict:
+    """The KV set's behaviour flags and cast points by ability name ({name: {cp, behavior}})."""
+    return table(kvs, "cast_points.json")["abilities"]
+
+
+def game(kvs: str) -> dict:
+    """The KV set's game values (dotabc's game.json: towers, tower_t2_min_dmg, melee, range_bonus)."""
+    return table(kvs, "game.json")
 
 
 def kv_set(build: int) -> str:
@@ -56,7 +76,7 @@ def unit_attack(kvs: str) -> dict:
         the KV value) and the projectile speed (0 for a melee unit, whose KV projectile speed is unused).
     """
     if kvs not in _ATTACK:
-        t = json.loads((BUILDS / KV_BUILD[kvs] / "units.json").read_text())["tables"]
+        t = table(kvs, "units.json")["tables"]
 
         def rows(tab, names):
             c = tab["columns"]; i_r, i_pt, i_pr = c.index("ranged"), c.index("attack_point"), c.index("projectile_speed")
@@ -80,13 +100,11 @@ def modifiers() -> tuple[list[str], list[str]]:
     return _MODS[0], _MODS[1]
 
 
-def hero_rows() -> dict[str, list]:
-    """Hero KV key (npc_dota_hero_ less) -> its heroes-table row; column 0 is the ranged attack flag."""
-    if not _UNITS:
-        t = json.loads((BUILDS / STATIC_BUILD / "units.json").read_text())["tables"]["heroes"]
-        assert t["columns"][0] == "ranged", t["columns"]
-        _UNITS.update(t["rows"])
-    return _UNITS
+def hero_rows(kvs: str) -> dict[str, list]:
+    """The KV set's hero KV key (npc_dota_hero_ less) -> its heroes-table row; column 0 is the ranged attack flag."""
+    t = table(kvs, "units.json")["tables"]["heroes"]
+    assert t["columns"][0] == "ranged", t["columns"]
+    return t["rows"]
 
 
 def vocab_hash() -> str:

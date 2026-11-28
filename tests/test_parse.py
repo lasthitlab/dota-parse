@@ -47,15 +47,22 @@ def test_fow_pack(tmp_path):
     blk = rng.integers(0, 256, 296 * 296, dtype=np.uint8)
     blk.tofile(tmp_path / "blocker_grid.bin")
     (tmp_path / "tree_bit_to_cell.json").write_text(json.dumps([{"bit": 0, "gx": 3, "gy": 4}, {"bit": 1, "gx": 5, "gy": 6}]))
+    runes = {"power": [[-1.5, 2.0, 3.0], [4.0, 5.0, 6.25]], "bounty": [[7.0, 8.0, 9.0], [10.0, 11.0, 12.0]]}
+    (tmp_path / "runes.json").write_text(json.dumps(runes))
     out = tmp_path / "fow.bin"
     fp.main(tmp_path, out)
     b = out.read_bytes()
-    assert b[:4] == b"FOW2"
+    assert b[:4] == b"FOW3"
     n, nt = np.frombuffer(b[4:12], "<i4")
     assert (n, nt) == (296, 2)
     assert np.array_equal(np.frombuffer(b[12:12 + n * n], np.uint8), blk)
-    trees = np.frombuffer(b[12 + n * n:], "<i4").reshape(-1, 3)
+    o = 12 + n * n + 12 * nt
+    trees = np.frombuffer(b[12 + n * n:o], "<i4").reshape(-1, 3)
     assert trees.tolist() == [[0, 3, 4], [1, 5, 6]]
+    assert int(np.frombuffer(b[o:o + 4], "<i4")[0]) == 4
+    from dotaparse import maps
+    power, bounty = maps._spots(str(out))
+    assert [list(s) for s in power + bounty] == runes["power"] + runes["bounty"]
 
 
 def test_step_rows_sources_and_fates():

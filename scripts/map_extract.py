@@ -6,12 +6,13 @@ Writes to OUT_DIR (docs/map-extract.md has the rules, docs/inputs.md the formats
     blocker_grid.bin       uint8 [N * N], x-major (index gx * N + gy): 0x80 tree, 0x40 fog blocker node, 0x20 cliff edge,
                            0x1f height level
     tree_bit_to_cell.json  [{"bit", "gx", "gy"}]: the cell of each bit of the replay's tree-state words
+    runes.json             {"power": [top, bottom], "bounty": [top, bottom]}: the rune spawners' origins [x, y, z]
     ground.json            {"origin", "step", "cells", "rows"}: rows[gy][gx] = the ground height at
                            (origin + gx * step, origin + gy * step), over the whole fog grid, from the height cache
                            maps/dota.vhcg
     meta.json              the archive's sha256, the VRF version, the constants and rules, counts and cross-checks
 
-scripts/fow_pack.py packs the first two into the parser's fog file. The archive is read only through Source2Viewer-CLI
+scripts/fow_pack.py packs the first two and runes.json into the parser's fog file. The archive is read only through Source2Viewer-CLI
 (ValveResourceFormat, VRF; an external tool, not part of this repository) and numpy. Maps of builds 6987 and later need
 VRF 20.1 or newer.
 """
@@ -55,6 +56,8 @@ RULES = {
     "0x20": "a cell not on the grid's outer ring with a 4-neighbour (not diagonal) of strictly lower level",
     "tree bits": "ent_dota_tree entities numbered from 0: first the child lumps in the order of the parent lump's "
                  "m_childLumps list, each in file order, then the parent lump (default_ents) in file order",
+    "runes.json": "the origins of the dota_item_rune_spawner_powerup and _bounty entities of the parent lump, each kind "
+                  "ordered by runeposition (top, then bot)",
     "ground.json": "the height cache maps/dota.vhcg at the fog grid's cell corners origin + 64 k, k in 0..N-1, on both "
                    "axes: a flat coarse cell's height, else its subgrid interpolated bilinearly; rounded to the nearest "
                    "integer",
@@ -104,6 +107,22 @@ def read_lump(path: Path) -> list[dict]:
 def origin(e: dict) -> tuple[float, float, float]:
     v = [float(x) for x in re.findall(r"[-+0-9.eE]+", e["origin"])]
     return v[0], v[1], v[2]
+
+
+def rune_spawners(ents: list[dict]) -> dict[str, list[list[float]]]:
+    """The rune spawners' origins: {"power": [top, bot], "bounty": [top, bot]}, each [x, y, z].
+
+    Raises:
+        ValueError: a kind without exactly one spawner at each runeposition (top, bot).
+    """
+    out = {}
+    for kind in ("power", "bounty"):
+        cls = "dota_item_rune_spawner_" + ("powerup" if kind == "power" else kind)
+        by = {e.get("runeposition", "").strip('"'): list(origin(e)) for e in ents if e["classname"] == cls}
+        if sorted(by) != ["bot", "top"] or sum(e["classname"] == cls for e in ents) != 2:
+            raise ValueError(f"{cls}: expected one spawner at top and one at bot, got {sorted(by)}")
+        out[kind] = [by["top"], by["bot"]]
+    return out
 
 
 def child_lumps(data_txt: str) -> list[str]:
@@ -254,6 +273,7 @@ def build(work: Path, out: Path) -> dict:
     trees = [(name, origin(e)) for name in order for e in lumps.get(name, []) if e["classname"] == "ent_dota_tree"]
     tree_cells = [cell(x, y) for _, (x, y, _) in trees]
     nodes = [origin(e) for e in lumps["default_ents"] if e["classname"] == "ent_fow_blocker_node"]
+    runes = rune_spawners(lumps["default_ents"])
 
     meshes = load_glb(dec / "world_physics_physics.glb")  # VRF writes the collision meshes to this file
     tris = np.concatenate([t for _, layers, t in meshes if is_ground(layers)])
@@ -268,6 +288,7 @@ def build(work: Path, out: Path) -> dict:
         grid[c] |= 0x80
     grid.astype(np.uint8).tofile(out / "blocker_grid.bin")
     (out / "tree_bit_to_cell.json").write_text(json.dumps([{"bit": i, "gx": c[0], "gy": c[1]} for i, c in enumerate(tree_cells)]))
+    (out / "runes.json").write_text(json.dumps(runes) + "\n")
 
     corners = o + CELL * np.arange(n, dtype=np.float64)
     py, px = np.meshgrid(corners, corners, indexing="ij")
@@ -286,6 +307,7 @@ def build(work: Path, out: Path) -> dict:
         "trees": len(trees), "trees_per_lump": {k: sum(1 for t in trees if t[0] == k) for k in order},
         "trm_records": int(len(trm)),
         "trm_prefix_equal": int(sum(1 for (_, (x, y, _)), r in zip(trees, trm) if (x, y) == (r[0], r[1]))),
+        "runes": runes,
         "fow_blocker_nodes": len(nodes), "fow_blocker_cells": int(((grid & 0x40) != 0).sum()),
         "meshes": [{"name": nm, "layers": ly, "triangles": int(len(t)), "used": is_ground(ly)} for nm, ly, t in meshes],
         "cells_without_surface": int((~np.isfinite(z)).sum()),

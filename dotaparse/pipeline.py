@@ -32,13 +32,11 @@ SIDE = (".jsonl", ".items.jsonl", ".abil.jsonl")  # a game's raw parse files: la
 class Recipe:
     """The builder settings (environment of the build steps). The defaults are the settings the published data uses."""
     until: str = "360"        # seconds of game read by datacheck and the build
-    towers: str = "1"         # the mid tier 1 and 2 towers as unit rows
-    clean: str = "all"        # the label-cleaning rules (dotaparse.clean_labels)
     chunk: int = 10           # games per built chunk / shard
 
     def env(self) -> dict[str, str]:
         """os.environ plus these settings, for the build steps' processes."""
-        return {**os.environ, "DOTAPARSE_UNTIL": self.until, "DOTAPARSE_TOWERS": self.towers, "DOTAPARSE_CLEAN": self.clean}
+        return {**os.environ, "DOTAPARSE_UNTIL": self.until}
 
 
 def _run(args: list[str], what: str, env: dict | None = None) -> subprocess.CompletedProcess:
@@ -63,7 +61,7 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe()) -> dict
         recipe: the builder settings.
 
     Returns:
-        {"fail": {game id: [failed checks]}, "towers", "until", "out": the build's per-split summary lines,
+        {"fail": {game id: [failed checks]}, "until", "out": the build's per-split summary lines,
          "shards": one dict per chunk (games, label table row counts, attack-match stats)}.
 
     Raises:
@@ -93,7 +91,7 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe()) -> dict
         outs += [x for x in r.stdout.splitlines() if x.startswith(("train:", "test:"))]
         shards.append(shard_chunk(d, k, c, f"{rel}/c{k}", env))
     shutil.rmtree(d / "in", ignore_errors=True)
-    return {"fail": fail, "towers": recipe.towers, "until": recipe.until, "out": outs, "shards": shards}
+    return {"fail": fail, "until": recipe.until, "out": outs, "shards": shards}
 
 
 def shard_chunk(d: Path, k: int, c: Path, prefix: str, env: dict) -> dict:

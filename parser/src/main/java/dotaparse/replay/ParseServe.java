@@ -57,7 +57,6 @@ public class ParseServe {
             }
             if (!(lane.done || items.stopped || abil.stopped || PARTIAL)) throw new IOException("ended before " + until);
             items.drain(); abil.drain();
-            if (items.fog != null && Boolean.getBoolean("dotaparse.fogstat")) System.err.printf("FOG evals %d full %d built %d capped %d tree %.3f view %.3f temp %.3f refresh %.3f%n", items.fog.evals, items.fog.evalsFull, items.fog.viewersBuilt, items.fog.capped, items.fog.nsTree / 1e9, items.fog.nsView / 1e9, items.fog.nsTemp / 1e9, items.fog.nsRefresh / 1e9);
             pos = s.getPosition();
         }
         for (int k = 0; k < 3; ++k)

@@ -3,8 +3,7 @@
 dotaparse.build reads a hero's clicks from the replay (obs.Demo.orders, after the rune pickups, wind-up repeats and
 attack repeats are handled) and hands them to clean() with the hero's swings (HeroEvents) and an episode context (Ctx).
 clean() returns the rewritten click list, each click carrying an `lm` flag (1: the label is masked), plus a Counter of
-what each rule did. The rules are chosen by the env var DOTAPARSE_CLEAN, a comma-separated list ("all", the default,
-selects every rule), and run in this order:
+what each rule did. The build runs every rule (RULES), in this order:
 
   stophold  stop becomes hold. The two behave the same tick for tick in game and the bot executes both as stop.
   rep       A repeated click collapses to the first click of its run when no other order of the hero lies between them:
@@ -36,7 +35,6 @@ after rep, since a dropped repeat is a no-op in game.
 from __future__ import annotations
 
 import bisect
-import os
 from collections import Counter
 from typing import Callable
 
@@ -49,28 +47,6 @@ INTERRUPT = frozenset({1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 21, 28, 29, 3
 OUTGOING_DAMAGE = 18
 IMPLICIT_GAP = 0.15  # s: a swing this soon after a move / stop / hold is not taken as self-acquired
 SWING_MAX = 1.0      # s: the longest time from a swing's start to its release
-
-
-def active(env: str | None = None) -> frozenset[str]:
-    """The active cleaning rules.
-
-    Args:
-        env: a comma-separated rule list; None reads DOTAPARSE_CLEAN (default "all", every rule).
-
-    Returns:
-        The selected names from RULES.
-
-    Raises:
-        ValueError: a name that is neither a rule nor "all".
-    """
-    v = os.environ.get("DOTAPARSE_CLEAN", "all") if env is None else env
-    s = {x.strip() for x in v.split(",") if x.strip()}
-    if "all" in s:
-        s = (s - {"all"}) | set(RULES)
-    bad = s - set(RULES)
-    if bad:
-        raise ValueError(f"DOTAPARSE_CLEAN: unknown rules {sorted(bad)} (known: {', '.join(RULES)}, all)")
-    return frozenset(s)
 
 
 class HeroEvents:
@@ -182,7 +158,7 @@ def clean(od: list[dict], ev: HeroEvents, ctx: Ctx, rules) -> tuple[list[dict], 
             clicks are copied.
         ev: the hero's swings.
         ctx: the episode context.
-        rules: the active rule names (see active()).
+        rules: the rule names to run (the build passes all of RULES).
 
     Returns:
         (clicks, counts): the cleaned clicks sorted by (dt, t_click), so the later of two in a step is its label, each

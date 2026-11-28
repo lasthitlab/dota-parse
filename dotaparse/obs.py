@@ -64,11 +64,18 @@ KIND_LETTER = {2: "m", 3: "r", 4: "s"}
 # the mid towers' rows (kind TOWER): each team's mid tier 1 and 2 while alive, wherever they are (the bot API's
 # GetTower; the replay's towers). Without them a policy cannot see the towers that kill it in a whole game. What a replay
 # networks of a tower is its place, health and attack projectiles (the launches); the rest is constant: max health and
-# the attack stats from the game's KV (npc_units.txt *_tower1_mid, *_tower2_mid: damage the mean of min and max, seconds
-# per attack 0.9 at base attack speed 110, attack point 0.6, projectile 750, range 700, armor x 10), no activity, no last
-# attack time, facing 0, height the ground's
+# the attack stats of the game's KV set (dotabc game.json "towers", from npc_units.txt *_tower1_mid, *_tower2_mid: damage
+# the mean of min and max, seconds per attack x 1000 at base attack speed, attack point, projectile, range, armor x 10;
+# tower_stats), no activity, no last attack time, facing 0, height the ground's
 TOWER = 5
-TOWER_STATS = {1: {"hp": 1800, "stats": (90, 818, 600, 750, 700, 120)}, 2: {"hp": 2500, "stats": (172, 818, 600, 750, 700, 160)}}
+
+
+def tower_stats(kvs: str) -> dict[int, dict]:
+    """The mid towers' max health and attack stats by tier: {tier: {"hp", "stats": STAT_COLS' values}}."""
+    return {int(k): {"hp": v["hp"], "stats": tuple(v[c] for c in ("dmg", "spa", "apt", "proj", "rng", "armor"))}
+            for k, v in vocab.game(kvs)["towers"].items()}
+
+
 RUNE = 6  # a rune spot's row (written by dotaparse.build, see dotaparse.rune_obs)
 WORLD_COLS = ("wx", "wy", "wfx", "wfy", "wsx", "wsy")  # Demo.world_rows: world place, facing x 100, shot target less place
 
@@ -186,6 +193,7 @@ class Demo:
 
     def __init__(self, path: Path, ours: int, them: int, towers: bool = False, data: dict | None = None, *, kvs: str, ground: str):
         self.attack = vocab.unit_attack(kvs)  # the game build's attack points and projectile speeds
+        self.tower_stats = tower_stats(kvs)
         self.ground = ground
         data = data if data is not None else load(path)  # (callers pass one parse for both sides)
         self.heroes, self.frames, ev = data["heroes"], data["frames"], data["ev"]
@@ -274,14 +282,14 @@ class Demo:
         """The STAT_COLS of a unit at t.
 
         A hero's attack speed is 100 + agility, plus whatever its last attack's animation rate showed beyond its agility
-        at that time (items); a creep's is 100. Towers take TOWER_STATS.
+        at that time (items); a creep's is 100. Towers take tower_stats.
 
         Returns:
             (dmg, spa, apt, proj, rng, armor) as ints; all 0 without an "s" line.
         """
         v = self.stat_at(ent, t)
         if kind == TOWER:
-            return TOWER_STATS[self.tower_tiers[ent][1]]["stats"]
+            return self.tower_stats[self.tower_tiers[ent][1]]["stats"]
         if v is None:
             return (0,) * len(STAT_COLS)
         dmin, dmax, bonus, rng, bat, armor, agi = v
@@ -412,7 +420,7 @@ class Demo:
                     if tw[0] in tiers and tw[4] > 0:
                         team, tier = tiers[tw[0]]
                         tv = team == us or tw[0] in vus  # the bot API's GetHealth of their tower out of our sight: -1
-                        H.append((j, 2, q, tw[0], TOWER, 0 if team == us else 1, tw[2], tw[3], tw[4] if tv else 0, TOWER_STATS[tier]["hp"],
+                        H.append((j, 2, q, tw[0], TOWER, 0 if team == us else 1, tw[2], tw[3], tw[4] if tv else 0, self.tower_stats[tier]["hp"],
                                   0, 0.0, 0, tv))
             grounds.append((ep, j, me[1], me[2], i16(me[5])))
         # the ground's rows as an int64 array [steps, stepdata.GROUND_COLS]: ep step, the 32 samples, our mana
@@ -571,7 +579,7 @@ class Demo:
     def _stats_memo(self, ent: int, kind: int, t: float) -> tuple[int, ...]:
         """stats(ent, kind, t), memoised by what it reads: the unit's stat line and (a hero) its last attack's rate line."""
         if kind == TOWER:
-            return TOWER_STATS[self.tower_tiers[ent][1]]["stats"]
+            return self.tower_stats[self.tower_tiers[ent][1]]["stats"]
         i = bisect.bisect_right(self.stat_t.get(ent, []), t + 1e-3) - 1
         j = bisect.bisect_right(self.anim_t.get(ent, []), t + 1e-3) - 1 if kind <= 1 else -2
         memo = self.__dict__.setdefault("_stats_memo_d", {})

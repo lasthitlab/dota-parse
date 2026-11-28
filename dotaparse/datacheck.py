@@ -37,7 +37,6 @@ from dotaparse import mid as mid_mod
 from dotaparse import vocab
 from dotaparse.lane import _hero_name
 
-CAST = vocab.CAST
 
 
 def _const(x):
@@ -62,7 +61,7 @@ def lines(path: Path) -> list[dict]:
     return [json.loads(l, parse_constant=_const) for l in path.read_bytes().splitlines() if l.strip()]
 
 
-def game(d: Path, gid: int, pair: dict, until: float) -> dict:
+def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     """Run the game checks and measurements on one game.
 
     Args:
@@ -70,6 +69,7 @@ def game(d: Path, gid: int, pair: dict, until: float) -> dict:
         gid: the game's id.
         pair: the manifest's mid pair, {team: hero class without the CDOTA_Unit_Hero_ prefix} (keys may be strings).
         until: the end of the checked span, in seconds of game time.
+        build: the game's server build (its KV set's cast points).
 
     Returns:
         {"id": gid, "fail": [failed check names], "m": {measurement: value}}; when a file is missing or does not
@@ -144,12 +144,13 @@ def game(d: Path, gid: int, pair: dict, until: float) -> dict:
     # casts against phase edges
     logged, with_edge, missing_name, dur_err, cancels = Counter(), Counter(), Counter(), [], 0
     casts = defaultdict(list)  # (ent, name) -> log times
+    cast = vocab.cast_points(vocab.kv_set(build))
     name_of = {_hero_name({"class": c}): e for e, c in mids.items()}
     for r in L["lane"]:
         if r["k"] == "d" and r["type"] == "ABILITY" and r["att"] in name_of and not r["inf"].startswith("item_") and 0 <= r["t"] <= until:
             casts[(name_of[r["att"]], r["inf"])].append(r["t"])
     for (e, n), ts in casts.items():
-        cp = CAST.get(n, {}).get("cp", 0.0)
+        cp = cast.get(n, {}).get("cp", 0.0)
         if (e, n) not in ab:
             missing_name[n] += len(ts)
             continue
@@ -197,7 +198,7 @@ def pack(manifest: Path, d: Path, until: float) -> None:
            "abil_missing": len(want - abil), "abil_extra": len(abil - want),
            "parsed": [[p["id"], p["pair"]] for p in parsed.values()]}  # the manifest's parse ledger, passed through (a game may have been parsed while its pack was still open)
     for g in man["games"]:
-        r = game(d, g["id"], g["pair"], until)
+        r = game(d, g["id"], g["pair"], until, g["build"])
         r["pair"] = g["pair"]; r["pack"] = out["pack"]; r["start_time"] = g.get("start_time"); r["rank"] = g.get("rank")
         print(json.dumps(r), flush=True)
     out["fail"] = [k for k in ("dup_ids", "lane_extra", "lane_missing", "items_missing", "items_extra", "abil_missing", "abil_extra") if out[k]]

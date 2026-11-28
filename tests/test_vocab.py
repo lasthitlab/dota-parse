@@ -6,7 +6,10 @@ from dotaparse import vocab
 
 def test_vocab_is_dotabc():
     assert vocab.ABILITIES == bc.ABILITIES
-    assert vocab.CAST == bc.CAST
+    for kvs in ("A", "B"):  # every vocabulary ability has the KV set's cast points
+        assert set(vocab.ABILITIES) <= set(vocab.cast_points(kvs))
+        g = vocab.game(kvs)
+        assert g["towers"]["1"]["dmg"] < g["tower_t2_min_dmg"] < g["towers"]["2"]["dmg"]
     assert vocab.vocab_hash() == "dac1aae62d05c323d83926cd72e37b3e"
 
 

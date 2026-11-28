@@ -63,7 +63,7 @@ import java.util.Map;
  *        first tick with a valid clock: every live rune not yet written, once per entity, never twice while it lives.
  *    uc  once, at that first valid tick: {"k":"uc","t","gst"}: gst m_flGameStartTime, so t + gst is the server's game
  *        time (the bot scripting API's GameTime(), the clock of GetRuneTimeSinceSeen).
- *    q   each team's sight of the two power-rune spots, when it changes (RuneFog; off with -Ddotaparse.runefog=0):
+ *    q   each team's sight of the two power-rune spots, when it changes (RuneFog):
  *        {"k":"q","t":T,"tm":TEAM,"a":[A0,A1],"r":[[ENT,P],..]}; see RuneFog.
  *
  *  java ... dotaparse.replay.Items [THREADS] < paths: one long-running JVM that reads demo paths from stdin, one per line
@@ -91,7 +91,7 @@ public class Items {
     /** The name of each live modifier by (parent ent, index): a removal entry has no class, so its name comes from here. */
     private final Map<Long, String> modName = new HashMap<>();
     private boolean runeSync;  // the live runes written at the first valid tick (u)
-    final RuneFog fog = "0".equals(System.getProperty("dotaparse.runefog")) ? null : new RuneFog();  // q lines: the power rune spots' sight per team (-Ddotaparse.runefog=0 turns it off)
+    final RuneFog fog = new RuneFog();  // q lines: the power rune spots' sight per team
 
     private static final class Hero {
         Entity e; int team; FieldPath[] items = new FieldPath[SLOTS]; FieldPath mm, hr, mr;
@@ -317,7 +317,7 @@ public class Items {
             sb.append("{\"k\":\"uc\",\"t\":"); t3(t); sb.append(",\"gst\":"); t3(clock.start()); sb.append('}'); flushLine();
             es.stream().filter(e -> e.getDtClass().getDtName().equals("CDOTA_Item_Rune")).forEach(e -> runeLine(t, e, true));
         }
-        if (fog != null) fog.tick(es, tick, t, this);
+        fog.tick(es, tick, t, this);
         if (tick - lastPoll < 3) return;
         lastPoll = tick;
         for (Hero h : heroList) pollItems(h, t, es);
@@ -351,10 +351,10 @@ public class Items {
     }
 
     @OnEntityCreated
-    public void onCreated(Context c, Entity e) { ver[e.getIndex()]++; itemsVer[e.getIndex()]++; if (fog != null) fog.created(e); rune(c, e, true); }
+    public void onCreated(Context c, Entity e) { ver[e.getIndex()]++; itemsVer[e.getIndex()]++; fog.created(e); rune(c, e, true); }
 
     @OnEntityDeleted
-    public void onDeleted(Context c, Entity e) { ver[e.getIndex()]++; itemsVer[e.getIndex()]++; if (fog != null) fog.deleted(e); rune(c, e, false); }
+    public void onDeleted(Context c, Entity e) { ver[e.getIndex()]++; itemsVer[e.getIndex()]++; fog.deleted(e); rune(c, e, false); }
 
     @skadistats.clarity.processor.entities.OnEntityUpdated
     public void onUpdated(Context c, Entity e, FieldPath[] changed, int n) {
@@ -367,7 +367,7 @@ public class Items {
         for (int k = 0; k < 2; ++k)
             if (e == (k == 0 ? dataR : dataD) && treeIdx[k] != null)
                 for (int i = 0; i < n; ++i) { Integer j = treeIdx[k].get(changed[i]); if (j != null) treeDirty[k][j] = true; }
-        if (fog != null) fog.updated(e, changed, n);
+        fog.updated(e, changed, n);
     }
 
     void rvLine(float t, int team, String body) {  // a q line, for RuneFog

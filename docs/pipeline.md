@@ -171,11 +171,10 @@ per-build KV values at load time, so `meta.json` `input.mod_keep` and `input.kv_
 ```bash
 python -m dotaparse.attacks games EPISODES.json LANE_DIR PART.parquet        one part's games -> PART.parquet
 python -m dotaparse.attacks merge EPISODES.json OUT.parquet PART.parquet ...  the parts -> attacks.parquet
-python -m dotaparse.attacks stats LANE_FILE                                   one game's match counts
 ```
 
-`games` reads the raw lane file (`ID.jsonl` or `ID.jsonl.zst`) of every game of the shard's `episodes.json` found in
-`LANE_DIR`. It writes the part's rows, plus `PART.done.npy` (the episodes done), and prints
+`games` reads the raw lane file (`ID.jsonl`) of every game of the shard's `episodes.json` found in `LANE_DIR`, with
+the melee distances of the game's KV set (its build in `LANE_DIR/manifest`). It writes the part's rows, plus `PART.done.npy` (the episodes done), and prints
 `attacks games: ...; {stats}`. `merge` refuses a game in two parts or a game in none, and writes the rows sorted by
 `(ep, s0)`. The method is in [attacks.md](attacks.md).
 
@@ -211,7 +210,7 @@ The script then writes three files:
 |---|---|
 | `OUT/NAME.built.tar` | `out/`: every chunk's built directory (`cK/train`, `cK/test`) |
 | `OUT/NAME.shards.tar` | `shards/`: every chunk's shard (`cK/`) |
-| `OUT/NAME.json` | `{"fail": {game id: [checks]}, "towers", "until", "out": the build's summary lines, "shards": per chunk {"c", "G", "rows": row counts of kills / vecs / attacks / items, "attacks_stats", "s"} or {"c", "empty": true}}` |
+| `OUT/NAME.json` | `{"fail": {game id: [checks]}, "until", "out": the build's summary lines, "shards": per chunk {"c", "G", "rows": row counts of kills / vecs / attacks / items, "attacks_stats", "s"} or {"c", "empty": true}}` |
 
 `OUT/wNAME` (`raw/`, `out/`, `shards/`) is kept for inspection.
 
@@ -245,8 +244,6 @@ of the caller's environment). The defaults are the settings the published data u
 | Recipe field | variable | default | meaning |
 |---|---|---|---|
 | `until` | `DOTAPARSE_UNTIL` | `360` | Seconds of game time read by datacheck and the build |
-| `towers` | `DOTAPARSE_TOWERS` | `1` | The mid tier 1 and 2 towers as unit rows |
-| `clean` | `DOTAPARSE_CLEAN` | `all` | The label-cleaning rules (below), comma-separated, or `all` |
 | `chunk` | (none) | `10` | Games per built chunk and shard |
 
 Two more variables override the shipped map data ([inputs.md](inputs.md)) for every build:
@@ -256,9 +253,9 @@ Two more variables override the shipped map data ([inputs.md](inputs.md)) for ev
 | `DOTAPARSE_FOW` | `dotaparse.parse.Parser`, `scripts/parse.py` (`dotaparse.maps.fow_file`) | The packed fog map file, passed to the JVM as `-Ddotaparse.fow` |
 | `DOTAPARSE_GROUND` | the build (`dotaparse.maps.ground_file`) | The ground-height grid JSON |
 
-### The cleaning rules (DOTAPARSE_CLEAN)
+### The cleaning rules
 
-The rules rewrite a hero's clicks before they become step labels. They run in this order, after the rune pickups,
+The rules rewrite a hero's clicks before they become step labels. Every rule runs, in this order, after the rune pickups,
 wind-up repeats and attack repeats:
 
 | rule | what it does |

@@ -39,8 +39,7 @@ try:  # orjson parses the sidecar lines much faster than the stdlib and gives th
 except ImportError:  # pragma: no cover
     from json import loads as _loads
 
-RANGE_ITEMS = {"item_dragon_lance": 130, "item_hurricane_pike": 130}
-RANGE_MODS = {"modifier_dragon_knight_dragon_form": 350, "modifier_earthshaker_enchant_totem": 100}
+# the range bonuses (items in the main slots; modifiers) are the game KV set's: dotabc game.json "range_bonus"
 MAKES_RANGED = {"modifier_dragon_knight_dragon_form"}
 BUCKETS = (-120, 600)  # s: the range of Side.mods' one-second lookup buckets; outside it every segment is scanned
 MAIN = 6  # only inventory slots 0-5 count; backpack items give no bonus
@@ -112,13 +111,18 @@ class Side:
 
     Args:
         path: the game's Items sidecar.
+        kvs: the game's KV set (vocab.kv_set of its build): its range bonuses.
         src: an ItemsFile of path already read, else path is read.
     """
 
-    def __init__(self, path: Path, src: ItemsFile | None = None):
+    def __init__(self, path: Path, kvs: str, src: ItemsFile | None = None):
+        from dotaparse import vocab as kv
+        rb = kv.game(kvs)["range_bonus"]
+        self.range_items = {n: int(v) for n, v in rb["items"].items()}
+        self.range_mods = {n: int(v) for n, v in rb["modifiers"].items()}
         src = src or ItemsFile(path)
         # the modifier segments: Instances' alive instances (one implementation for mods.parquet and mods_inst.parquet)
-        self.inst = Instances(src, names=set(vocab()[0]) | set(RANGE_MODS))
+        self.inst = Instances(src, names=set(vocab()[0]) | set(self.range_mods))
         self.seg, self.offset = self.inst.seg, self.inst.offset
         slots: dict[tuple, tuple] = {}
         self.items: dict[int, list] = defaultdict(list)
@@ -129,7 +133,7 @@ class Side:
             prev = slots.pop(key, None)
             if prev:
                 self.items[d["e"]].append((prev[0], t, prev[1]))
-            b = RANGE_ITEMS.get(d.get("n") or "", 0)
+            b = self.range_items.get(d.get("n") or "", 0)
             if b:
                 slots[key] = (t, b)
         for (e, _), v in slots.items():
@@ -165,8 +169,8 @@ class Side:
         Returns:
             The range bonus in game units.
         """
-        on = {n for n, _, _ in (self.mods(ent, t) if mods is None else mods) if n in RANGE_MODS}
-        b = sum(RANGE_MODS[n] for n in on)
+        on = {n for n, _, _ in (self.mods(ent, t) if mods is None else mods) if n in self.range_mods}
+        b = sum(self.range_mods[n] for n in on)
         if ranged or on & MAKES_RANGED:
             b += max((v for t0, t1, v in self.items.get(ent, ()) if t0 <= t + 1e-4 < t1), default=0)
         return b

@@ -28,9 +28,11 @@ def test_shipped_files(mid):
     meta = json.loads((d / "meta.json").read_text())
     assert meta["vpk_sha256"].startswith(mid)
     b = gzip.decompress((d / maps.FOW).read_bytes())
-    assert b[:4] == b"FOW2"
+    assert b[:4] == b"FOW3"
     n, nt = np.frombuffer(b[4:12], "<i4")
-    assert (n, nt) == (296, meta["trees"]) and len(b) == 12 + n * n + 12 * nt
+    assert (n, nt) == (296, meta["trees"]) and len(b) == 12 + n * n + 12 * nt + 4 + 4 * 24
+    power, bounty = maps._spots(str(d / maps.FOW))
+    assert [list(s) for s in power + bounty] == meta["runes"]["power"] + meta["runes"]["bounty"]
     origin, step, cells, rows = obs.ground_grid(str(d / maps.GROUND))
     assert (origin, step, cells) == (-9472, 64, 296)
     G = np.asarray(rows)

@@ -43,9 +43,8 @@ from pathlib import Path
 from dotabc.consts import NSPOT
 
 # the rune types (index = rty): doubledamage, haste, illusion, invisibility, regeneration, bounty, arcane, water, wisdom, shield
-SPOTS = ((-1640.0, 1112.0), (1180.0, -1216.0))  # RUNE_POWERUP_1, _2 (GetRuneSpawnLocation)
-SPOT_Z = (41.0, 57.0)                          # their ground (u lines' z)
-ALL_SPOTS = SPOTS + ((-997.0, 4431.0), (595.0, -4660.0))  # plus the bounty spawners, for a rune's association
+# the spots (RUNE_POWERUP_1, _2, then the bounty spawners for a rune's association) come from the game's map:
+# dotaparse.maps.rune_spots of its build (the 7.42 map: power (-1640, 1112, 41.3), (1180, -1216, 57.3))
 ASSOC_R = 400.0                       # a rune within this of its nearest spawner belongs to it (a water rune lies ~90 off)
 INITIAL_S = 60.0                      # the game's first spawn: runes created within this of the clock's first line
 RSN_CAP = 6000                        # steps (600 s): the largest rsn
@@ -72,14 +71,16 @@ class Runes:
         gst: m_flGameStartTime (the uc line's).
     """
 
-    def __init__(self, path: Path, src=None):
+    def __init__(self, path: Path, spots: tuple, src=None):
         """Read the sidecar.
 
         Args:
             path: the game's Items sidecar.
+            spots: the map's rune spawners (dotaparse.maps.rune_spots: (power, bounty), each two (x, y, z)).
             src: a hero_mods.ItemsFile of path already read (shared by the build's readers), else path is read.
         """
         from dotaparse.hero_mods import ItemsFile
+        self.all_spots = tuple((x, y) for x, y, _ in spots[0] + spots[1])
         self.spans: list[tuple] = []
         self.gst, t0 = 0.0, math.inf
         self.rv: dict[int, tuple[list, list]] = {2: ([], []), 3: ([], [])}
@@ -101,7 +102,7 @@ class Runes:
         self.spans.sort(key=lambda s: s[5])
         self.by_ent = {s[0]: s for s in self.spans}
         self.initial = {s[0] for s in self.spans if s[5] < t0 + INITIAL_S}
-        self.spot = {s[0]: spot_of(s[2], s[3]) for s in self.spans}
+        self.spot = {s[0]: spot_of(s[2], s[3], self.all_spots) for s in self.spans}
         # the record events in time order: (t, 0 a spawn notification / 1 a power-spot rune disappearing, span)
         ev = []
         for s in self.spans:
@@ -112,16 +113,19 @@ class Runes:
         self.events = sorted(ev, key=lambda e: (e[0], e[1]))
 
 
-def spot_of(x: float, y: float) -> int:
+def spot_of(x: float, y: float, all_spots: tuple) -> int:
     """The power spot a rune at (x, y) belongs to.
 
+    Args:
+        all_spots: the four spawners' (x, y): the two power spots, then the two bounty spots (Runes.all_spots).
+
     Returns:
-        The index into SPOTS of the nearest of the four spawners within ASSOC_R, or -1 when none is in range or the
-        nearest is a bounty spawner.
+        The power spot's index (0, 1) of the nearest of the four spawners within ASSOC_R, or -1 when none is in range
+        or the nearest is a bounty spawner.
     """
     if not (math.isfinite(x) and math.isfinite(y)):
         return -1
-    d, k = min((math.hypot(x - sx, y - sy), k) for k, (sx, sy) in enumerate(ALL_SPOTS))
+    d, k = min((math.hypot(x - sx, y - sy), k) for k, (sx, sy) in enumerate(all_spots))
     return k if d <= ASSOC_R and k < NSPOT else -1
 
 
@@ -136,7 +140,7 @@ def pickup_slot(runes: Runes, ent) -> int:
         The spot index, or -1 for an unknown entity, a bounty rune or a rune elsewhere.
     """
     r = runes.by_ent.get(ent)
-    return -1 if r is None else spot_of(r[2], r[3])
+    return -1 if r is None else spot_of(r[2], r[3], runes.all_spots)
 
 
 _NONE = (False, False, frozenset())
