@@ -83,3 +83,27 @@ def test_step_rows_sources_and_fates():
     assert [r[:7] for r in full] == base  # the source columns only append
     assert full[0][7:] == (4, 90, 2, 1) and full[1][7] == 64
     assert fate == {0: FATE["overwritten"], 1: FATE["label"], 2: FATE["no_pos"], 3: FATE["no_type"], 4: FATE["outside"]}
+
+
+def test_label_rows_every_label():
+    from dotaparse import build
+    from dotaparse.stepdata import FATE
+    o = lambda cid, dt, order, ty, t, **k: {"cid": cid, "dt": dt, "order": order, "ty": ty, "t_click": t, "ab": -1, "otgt": 0,
+                                         "rk": ty, "tc": 50, "nu": 0, "seq": 0, **k}
+    mv = o(0, 0.1, "move", 1, 0.15, pos=[10, 20], wpos=[1, 2])
+    at = o(1, 0.1, "attack", 4, 0.18, target_ent=7)
+    stop = o(2, 0.3, "stop", 21, 0.35)  # dropped by the rep rule
+    ins = {"dt": 0.5, "order": "attack", "ty": 4, "t_click": 0.52, "ab": -1, "otgt": 9, "target_ent": 9, "ins": "implicit",
+           "rk": 65, "tc": 20, "nu": 0, "seq": 0, "lm": 0}
+    od = [mv, at, ins]
+    base = {c["cid"]: dict(c) for c in (mv, at, stop)}
+    ck = [(0, 1, 0.15, 50, 0, 1, -1, 0, 1.0, 2.0, 0, 0, FATE["overwritten"]), (0, 1, 0.18, 80, 0, 4, -1, 7, 0, 0, 0, 0, FATE["label"]),
+          (0, 3, 0.35, 50, 0, 21, -1, 0, 0, 0, 0, 0, FATE["clean_rep"])]
+    rows = build.label_rows(0, 10, od, base, ck, 0.0, None, {}, frozenset({"stophold", "rep"}))
+    F = [c for c, _ in build.LABEL_FIELDS]
+    r = [dict(zip(F, x)) for x in rows]
+    assert [(x["step"], x["cid"], x["type"], x["chosen"], x["fate"]) for x in r] == [
+        (1, 0, 1, 0, FATE["overwritten"]), (1, 1, 2, 1, FATE["label"]), (3, 2, 3, 0, FATE["clean_rep"]), (5, -1, 2, 1, FATE["inserted"])]
+    assert (r[0]["px"], r[0]["py"], r[0]["wpx"], r[0]["wpy"]) == (10, 20, 1, 2) and r[1]["tgt"] == 7
+    assert r[2]["rk"] == build.RK["stop_hold"] and r[3]["rk"] == 65 and r[3]["tgt"] == 9
+    assert all(x["slot"] == -1 and x["ctgt"] == -9 and x["cast"] == 0 for x in r)

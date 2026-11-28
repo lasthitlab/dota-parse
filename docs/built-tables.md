@@ -16,7 +16,7 @@ Contents
 3. [steps.parquet](#3-stepsparquet)
 4. [ground.parquet](#4-groundparquet)
 5. [abil.parquet, casts.parquet, mods.parquet](#5-abilparquet-castsparquet-modsparquet)
-6. [items, item_labels, kills, vecs](#6-items-item_labels-kills-vecs)
+6. [items, item_labels, kills, vecs, clicks, labels_all](#6-items-item_labels-kills-vecs)
 7. [episodes.json, flags, skipped_games.json, vocab.json](#7-episodesjson-flags-skipped_gamesjson-vocabjson)
 8. [The conversion shard](#8-the-conversion-shard)
 
@@ -308,8 +308,63 @@ it. For analysis; the conversion copies it but no stream reads it.
 | 8 | before the episode's start |
 | 9 | in the window but before its first frame (no step to put it on) |
 
-Inserted attacks (`rk` 64, 65) are not clicks and have no row. The episode starts at the parse's first frame, before
+Inserted attacks (`rk` 64, 65) are not clicks and have no row (they are in labels_all.parquet). The episode starts at the parse's first frame, before
 the horn, so the hero's pre-horn clicks are in the table (for example Invoker's first orb clicks).
+
+### labels_all.parquet
+
+Every label of every step, fully resolved. steps.parquet keeps one label per step (the latest); this table has one row
+per click of `clicks.parquet` with the label that click gives through the same mapping as if it were its step's only
+click, plus one row per inserted attack (`rk` 64, 65), so a step's whole label set is in one table. How a learner
+dedupes them is up to it. For analysis; the conversion copies it but no stream reads it.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | int16 | The label's step (the last step whose frame is before the click, as in steps.parquet; may be at or past the episode's end for `fate` 7). -1 for a click with no step (`fate` 8, 9) |
+| `cid` | int32 | The click's row within its episode's `clicks.parquet` rows (0, 1, ... in that table's order); -1 for an inserted attack |
+| `t` | float32 | The click's time from the episode's start (s), as `clicks.t`; an inserted attack's swing start |
+| `ty` | uint8 | Raw order type (4 for an inserted attack) |
+| `fate` | uint8 | The click's `clicks.fate`; 10 for an inserted attack |
+| `chosen` | uint8 | 1 exactly for the rows that are their step's steps.parquet label |
+| `cast` | uint8 | 1 exactly for the clicks that have a casts.parquet row |
+| `type` | uint8 | The label type, steps.parquet's classes (1 move, 2 attack, 3 hold, 4 cast, 5 stop); 0 for an order with no label type (`fate` 5), a move without a destination (`fate` 6) and the clicks with no step |
+| `tgt` | int16 | As steps.`tgt`: an attack's target (ent code, a power-rune spot `-20 + k`), a cast's raze index 0-2, else -1 |
+| `px py` | int16 | As steps: a move's destination, lane frame (0 0 otherwise) |
+| `wpx wpy` | int16 | As steps: the move's world point |
+| `lm` | uint8 | As steps.`lm` (the `mask` rule) |
+| `rk` | uint8 | As steps.`rk`: the raw order type, or a `build.RK` code (64-70, section 3) |
+| `tc` | uint8 | As steps.`tc`: ms after the label's step's time (0 for a click with no step) |
+| `nu seq` | uint8 | As steps |
+| `slot` | int16 | A cast's ability slot, as casts.`slot` (-1 an item, or not a cast) |
+| `ab` | int16 | A cast's ability id, as casts.`ab` (0 an item, unknown, or not a cast) |
+| `item` | uint8 | As casts.`item`: 1 for a cast click on an item |
+| `iid` | int16 | As casts.`iid`: the clicked item's id |
+| `islot` | int8 | The clicked item's inventory slot at the click (0-8, item_obs's slots; item_labels.`slot` for a confirmed use), -1 none |
+| `ctgt` | int16 | As casts.`tgt`: the cast's unit target (ent code) or tree, -9 none |
+| `cpx cpy` | int16 | As casts.`px py`: a point cast's point, lane frame |
+| `cwx cwy` | int16 | As casts.`wpx wpy`: the same in world axes |
+| `beh` | int16 | As casts.`beh` |
+
+The cast columns are filled for the cast types (5, 6, 7, 8, 9, 20) and hold the defaults above otherwise.
+
+Which version of a click is resolved:
+
+- a click still in the label path's final list (`fate` 0, 1, 5, 6, 7): that order, with every rewrite the cleaning made
+  (stop as hold, attack-move as a move to its target's place, a pickup as an attack on the spot's row);
+- a click the cleaning's `rep` rule dropped (`fate` 4): the click with the cleaning's per-click rewrites (stop as hold,
+  `rk` 66; attack-move as a move to its own point, `rk` 67; `lm` for a move to a unit);
+- a click dropped as an attack repeat or wind-up repeat (`fate` 2, 3): the click as it entered those filters;
+- a click with no step (`fate` 8, 9): no label (`type` 0, `step` -1).
+
+Reproducing the other tables from this one alone:
+
+- steps.parquet: the rows with `chosen` 1, sorted by (`ep`, `step`), give its `ep step type tgt px py wpx wpy lm rk tc nu
+  seq`; its `n` is the number of rows of that (`ep`, `step`) with `fate` 0, 1 or 10.
+- casts.parquet: the rows with `cast` 1 give its `ep step ty slot ab item tgt px py beh iid wpx wpy tc seq nu` (as
+  `ctgt cpx cpy cwx cwy` for the point and target).
+
+Rows are sorted by (`ep`, `step`, `t`, `cid`), an inserted attack after a click of the same time.
 
 ## 7. episodes.json, flags, skipped_games.json, vocab.json
 
@@ -362,6 +417,7 @@ which module writes what.
 | `items.parquet`, `item_labels.parquet`, `kills.parquet`, `vecs.parquet` | `traj.finish` | The built tables, concatenated when every directory has them, `ep` renumbered |
 | `attacks.parquet` | `attacks merge` | Who attacks whom ([attacks.md](attacks.md)) |
 | `clicks.parquet` | `traj.finish` | The built clicks tables, concatenated |
+| `labels_all.parquet` | `traj.finish` | The built labels_all tables, concatenated, `ep` renumbered |
 | `label_src.parquet` | `traj.finish` | steps.parquet's `ep step rk tc nu seq` |
 | `cast_src.parquet` | `traj.finish` | casts.parquet's `ep step dt ty tgt tc seq nu temp tpx tpy` |
 | `dirs.txt` | `convert shard` | The source directories, relative to the extraction root |

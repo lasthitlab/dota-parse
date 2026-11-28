@@ -41,7 +41,8 @@ TYPE = {"move": 1, "move_to": 1, "attack_move": 1, "attack": 2, "hold": 3, "cast
 # rep rule, an order type with no label, a move without a destination, at or past the episode's end, before the
 # episode's start (the pre-horn part), or before the replay's first frame of the window.
 FATE = {"label": 0, "overwritten": 1, "attack_rep": 2, "windup": 3, "clean_rep": 4, "no_type": 5, "no_pos": 6,
-        "outside": 7, "pre_window": 8, "no_frame": 9}
+        "outside": 7, "pre_window": 8, "no_frame": 9,
+        "inserted": 10}  # (labels_all.parquet only: an attack label the cleaning inserted, not a click)
 UNIT_COLS = ("ep", "step", "ent", "kind", "side", "x", "y", "z", "hp", "health", "tgt", "seen", "fx", "fy")
 NGROUND = 32  # the ground around our hero: 16 directions x (200, 400)
 GROUND_COLS = ("ep", "step") + tuple(f"g{i}" for i in range(NGROUND))
