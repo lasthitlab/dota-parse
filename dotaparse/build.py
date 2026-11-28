@@ -103,7 +103,7 @@ try:  # orjson parses the sidecar lines much faster than the stdlib and gives th
 except ImportError:  # pragma: no cover
     from json import loads as _loads
 
-from dotaparse import clean_labels, hero_mods, item_obs, obs, rune_obs, stepdata, vocab
+from dotaparse import clean_labels, hero_mods, item_obs, maps, obs, rune_obs, stepdata, vocab
 from dotaparse.lane import _hero_name, load
 
 UNTIL = float(os.environ.get("DOTAPARSE_UNTIL", "360"))  # the horizon (s; the parse runs to 360)
@@ -727,12 +727,12 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             split, fold = split_of(g["id"])
             if g.get("build") is None:
                 raise ValueError(f"{g['id']}: no build in {d / 'manifest'} (its KV set picks the attack values)")
-            kvs = vocab.kv_set(g["build"])
+            kvs, ground = vocab.kv_set(g["build"]), maps.ground_file(g["build"])
             orders = data["ev"].get("o", [])
             for team in (2, 3):
                 if heroes and pair[team] not in heroes:
                     continue
-                demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=TOWERS, data=data, kvs=kvs)
+                demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=TOWERS, data=data, kvs=kvs, ground=ground)
                 yield ({**obs.horn_fields(str(g["id"]), pair[team], 0.0, offset), "match": str(g["id"]), "order_dt": 0.0,
                         "pov": "rad" if team == 2 else "dire", "hero": pair[team], "them": pair[5 - team], "fold": fold,
                         "split": split}, demo, orders, ab)
@@ -935,7 +935,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         a["fog_rows"] = a.get("fog_rows", 0) + len(fog)
         gst = grounds[:, 1].tolist()
         hw = [next(h for h in fs[s_]["h"] if h[0] == demo.sf) for s_ in gst]
-        rings = obs.ground_rings_np([h[1] for h in hw], [h[2] for h in hw], (1.0, 0.0), (0.0, 1.0))
+        rings = obs.ground_rings_np([h[1] for h in hw], [h[2] for h in hw], (1.0, 0.0), (0.0, 1.0), demo.ground)
         ta = np.array([(obs.i16(10000 * (demo.vision.lines[demo.vision.at(fs[s_]["t"])]["tod"] if demo.vision.lines else 0)), int(alive[s_]))
                        for s_ in gst], np.int64).reshape(len(gst), 2)
         grounds = np.concatenate([grounds, rings, ta], 1)

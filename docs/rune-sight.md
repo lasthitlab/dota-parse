@@ -98,7 +98,7 @@ It writes a `q` line for a team whenever that team's answers change ([raw-format
 ### The grid
 
 - **Cells.** The map is a grid of 64-unit cells (296 x 296 by default, `-Ddotaparse.fowhalf` sets its half-width).
-- **The cell byte.** One byte per cell from the fog tables ([inputs.md](inputs.md)). The low 5 bits (`0x1f`) are the
+- **The cell byte.** One byte per cell from the fog map file ([inputs.md](inputs.md)). The low 5 bits (`0x1f`) are the
   height level, and the top three bits are blocker flags: `0x80` a tree, `0x40` and `0x20` two other blocker kinds.
 - **Trees.** A tree's cell has its `0x80` bit cleared while the tree is down. Tree state comes from the replay
   (`m_bWorldTreeState`), mapped to cells by the tables' bit-to-cell list.
@@ -160,4 +160,4 @@ same. They are dropped when a tree within its reach changes.
   status steps.
 
 Without `q` lines (parser run with `-Ddotaparse.runefog=0`) the records follow only rules 1-3; see
-[inputs.md](inputs.md#without-the-tables).
+[inputs.md](inputs.md#without-the-fog-file).

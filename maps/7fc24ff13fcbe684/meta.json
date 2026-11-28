@@ -1,0 +1,88 @@
+{
+ "vpk_sha256": "7fc24ff13fcbe6840e5b9d76beb23f681368ecd2aa8b32a1e31e3cda959bd304",
+ "vrf_version": "20.1.7467+9e2e6c7f67e3c4e5a5f443a60c3a5d841ba8f304",
+ "grid": {
+  "origin": -9472.0,
+  "cells": 296,
+  "cell": 64
+ },
+ "constants": {
+  "level_offset": 96.0,
+  "z_tol": 0.01,
+  "stepheight": 128.0,
+  "stepheight_from": "worldspawn _dotatilegrid_stepheight",
+  "nlevels": 31
+ },
+ "rules": {
+  "grid": "origin and size from worldspawn _dotatilegrid_fogbounds_min / _max; cells of the GridNav cell size (64); cell (gx, gy) spans [origin + 64 gx, origin + 64 (gx + 1)), its centre is + 32",
+  "ground z": "at a point: the highest upward-facing triangle of the world collision meshes with no interaction layer or the npcclip / playerclip layers (water and window meshes left out) that the vertical line through the point meets; a point no mesh covers gets 0",
+  "level": "the count of i in 0..30 with level_offset + stepheight * i <= z + z_tol (stepheight: worldspawn _dotatilegrid_stepheight), z taken at the cell centre",
+  "0x80": "every cell holding an ent_dota_tree origin",
+  "0x40": "every cell holding an ent_fow_blocker_node origin, the cell index clamped into the grid",
+  "0x20": "a cell not on the grid's outer ring with a 4-neighbour (not diagonal) of strictly lower level",
+  "tree bits": "ent_dota_tree entities numbered from 0: first the child lumps in the order of the parent lump's m_childLumps list, each in file order, then the parent lump (default_ents) in file order",
+  "ground.json": "the ground z (rounded) at the fog grid's cell corners origin + 64 k, k in 0..N-1, on both axes"
+ },
+ "child_lumps": [
+  "world_layer_dire_destruction",
+  "world_layer_radiant_base",
+  "world_layer_radiant_destruction",
+  "world_layer_dire_base"
+ ],
+ "trees": 2394,
+ "trees_per_lump": {
+  "world_layer_dire_destruction": 0,
+  "world_layer_radiant_base": 103,
+  "world_layer_radiant_destruction": 0,
+  "world_layer_dire_base": 77,
+  "default_ents": 2214
+ },
+ "trm_records": 2403,
+ "trm_prefix_equal": 2394,
+ "fow_blocker_nodes": 393,
+ "fow_blocker_cells": 382,
+ "meshes": [
+  {
+   "name": "physics_group",
+   "layers": [],
+   "triangles": 286842,
+   "used": true
+  },
+  {
+   "name": "physics_npcclip_playerclip",
+   "layers": [
+    "npcclip",
+    "playerclip"
+   ],
+   "triangles": 885,
+   "used": true
+  },
+  {
+   "name": "physics_water_slime",
+   "layers": [
+    "water"
+   ],
+   "triangles": 3889,
+   "used": false
+  },
+  {
+   "name": "physics_window",
+   "layers": [
+    "window"
+   ],
+   "triangles": 1742,
+   "used": false
+  }
+ ],
+ "cells_without_ground": 3316,
+ "ground_points_without_ground": 3296,
+ "flags": {
+  "0x0": 79509,
+  "0x20": 5332,
+  "0x40": 302,
+  "0x60": 79,
+  "0x80": 2356,
+  "0xa0": 37,
+  "0xc0": 1
+ }
+}

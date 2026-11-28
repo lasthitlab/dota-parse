@@ -37,10 +37,10 @@ horn_offset and horn_fields map stored frame times to true game time, measured f
 from __future__ import annotations
 
 import bisect
+import gzip
 import itertools
 import json
 import math
-import os
 import re
 from collections import defaultdict
 from functools import lru_cache
@@ -114,39 +114,39 @@ def hero_key(cls: str) -> str:
     raise KeyError(f"no KV for {cls}")
 
 
-@lru_cache(maxsize=1)
-def ground_grid() -> tuple[int, int, int, list[list[int]]]:
+@lru_cache(maxsize=None)
+def ground_grid(path: str) -> tuple[int, int, int, list[list[int]]]:
     """The ground height grid (origin, step, cells, rows): rows[gy][gx] is the height at (origin + gx step, origin + gy step).
 
-    It is a required input this repository does not ship (it is sampled from the game's map): the JSON file named by
-    $DOTAPARSE_GROUND, {"origin": int, "step": int, "cells": int, "rows": [[int] * cells] * cells}. See docs/inputs.md.
+    Args:
+        path: the grid's JSON file (gzip-compressed when its name ends .gz), {"origin": int, "step": int, "cells": int,
+            "rows": [[int] * cells] * cells}: maps.ground_file of the game's build (the shipped grid of its map, or
+            $DOTAPARSE_GROUND). See docs/inputs.md.
     """
-    p = os.environ.get("DOTAPARSE_GROUND")
-    if not p:
-        raise RuntimeError("DOTAPARSE_GROUND is unset: the ground height grid is a required input (docs/inputs.md)")
-    g = json.loads(Path(p).read_text())
+    p = Path(path)
+    g = json.loads(gzip.decompress(p.read_bytes()) if p.name.endswith(".gz") else p.read_bytes())
     origin, step, cells, rows = int(g["origin"]), int(g["step"]), int(g["cells"]), [[int(v) for v in r] for r in g["rows"]]
     if len(rows) != cells or any(len(r) != cells for r in rows):
         raise ValueError(f"{p}: rows are not {cells} x {cells}")
     return origin, step, cells, rows
 
 
-@lru_cache(maxsize=1)
-def _ground_np():
+@lru_cache(maxsize=None)
+def _ground_np(path: str):
     """ground_grid as a numpy array, plus the 32 ground sample offsets (da along, db across) of ground_rings_np."""
     import numpy as np
-    origin, step, cells, rows = ground_grid()
+    origin, step, cells, rows = ground_grid(path)
     ang = np.repeat(np.arange(16) * math.pi / 8, 2); r = np.tile([200.0, 400.0], 16)
     da = r * np.array([math.cos(a) for a in ang]); db = r * np.array([math.sin(a) for a in ang])  # math's cos/sin, not numpy's, for bit-identical values
     return origin, step, cells, np.asarray(rows, np.int64), da, db
 
 
-def ground_rings(xs: list[float], ys: list[float], d: tuple[float, float], l: tuple[float, float]) -> list[list[int]]:
+def ground_rings(xs: list[float], ys: list[float], d: tuple[float, float], l: tuple[float, float], ground: str) -> list[list[int]]:
     """ground_rings_np as Python lists."""
-    return ground_rings_np(xs, ys, d, l).tolist()
+    return ground_rings_np(xs, ys, d, l, ground).tolist()
 
 
-def ground_rings_np(xs, ys, d: tuple[float, float], l: tuple[float, float]):
+def ground_rings_np(xs, ys, d: tuple[float, float], l: tuple[float, float], ground: str):
     """The ground heights around each point, in the lane frame.
 
     Sample k * 2 + j lies at radius (200, 400)[j] in direction k * 22.5 degrees from `along` toward `across`, and reads
@@ -156,12 +156,13 @@ def ground_rings_np(xs, ys, d: tuple[float, float], l: tuple[float, float]):
         xs, ys: the points' world coordinates.
         d: the lane frame's `along` unit vector (Frame.dir).
         l: its `across` unit vector (Frame.left).
+        ground: the ground grid's file (ground_grid).
 
     Returns:
         int64 [points, 32], clipped to the int16 range.
     """
     import numpy as np
-    origin, step, cells, G, da, db = _ground_np()
+    origin, step, cells, G, da, db = _ground_np(ground)
     x, y = np.asarray(xs, np.float64)[:, None], np.asarray(ys, np.float64)[:, None]
     wx = x + d[0] * da + l[0] * db
     wy = y + d[1] * da + l[1] * db
@@ -188,11 +189,13 @@ class Demo:
         raze_cd: the raze cooldown in s; 0 means RAZE_CD_REPLAY.
         data: an already parsed lane file (dotaparse.lane.load's dict); it gains cached fields.
         kvs: the game's KV set (vocab.kv_set of its build): the attack point and projectile speed of its tables.
+        ground: the ground grid's file of the game's map (maps.ground_file of its build).
     """
 
     def __init__(self, path: Path, sf: int, them: int, towers: bool = False, raze_cd: float = 0.0, data: dict | None = None, *,
-                 kvs: str):
+                 kvs: str, ground: str):
         self.attack = vocab.unit_attack(kvs)  # the game build's attack points and projectile speeds
+        self.ground = ground
         data = data if data is not None else load(path)  # (callers pass one parse for both sides)
         self.raze_cd = raze_cd or RAZE_CD_REPLAY  # the raze cooldown of the replay's patch (raze_state)
         self.heroes, self.frames, ev = data["heroes"], data["frames"], data["ev"]
@@ -501,8 +504,8 @@ class Demo:
             o, d, l = self.lane.own, self.lane.dir, self.lane.left
             px, py = X - o[0], Y - o[1]  # Frame.__call__
             A, B = px * d[0] + py * d[1], px * l[0] + py * l[1]
-            origin, gstep, cells, _ = ground_grid()  # the ground height under each unit
-            G = _ground_np()[3]
+            origin, gstep, cells, _ = ground_grid(self.ground)  # the ground height under each unit
+            G = _ground_np(self.ground)[3]
             gx = np.clip(np.rint((X - origin) / gstep), 0, cells - 1).astype(np.int64)
             gy = np.clip(np.rint((Y - origin) / gstep), 0, cells - 1).astype(np.int64)
             gz = G[gy, gx].tolist()
@@ -560,7 +563,7 @@ class Demo:
                              c_step, row_ent, c_kind, c_side, i16v(A).tolist(), i16v(B).tolist(), Z.tolist(), hp.tolist(), raw.tolist(),
                              c_seen, fxy, c_act, lage.tolist(), c_inc, has.tolist(), sx.tolist(), sy.tolist(), c_stats)]
         if grounds:  # the 32 ground samples of every step, the whole window in one call
-            rings = ground_rings([g[2] for g in grounds], [g[3] for g in grounds], self.lane.dir, self.lane.left)
+            rings = ground_rings([g[2] for g in grounds], [g[3] for g in grounds], self.lane.dir, self.lane.left, self.ground)
             grounds = [(g[0], g[1], *ring, *g[4:]) for g, ring in zip(grounds, rings)]
         return units, grounds, n
 
@@ -662,7 +665,7 @@ class Demo:
             cds, learnt = self.raze_state(f["t"])  # stepdata.RAZE_COLS
             grounds.append((ep, j, me[1], me[2], i16(me[5]), *[i16(100 * c) for c in cds], int(learnt)))
         # the ground's rows as an int64 array [steps, ep step g0..g31 RAZE_COLS] (episode's values: the 32 samples at once)
-        rings = ground_rings_np([g[2] for g in grounds], [g[3] for g in grounds], self.lane.dir, self.lane.left)
+        rings = ground_rings_np([g[2] for g in grounds], [g[3] for g in grounds], self.lane.dir, self.lane.left, self.ground)
         rest = np.array([g[:2] + g[4:] for g in grounds], np.int64).reshape(len(grounds), 7)  # (ep step, RAZE_COLS)
         grounds = np.concatenate([rest[:, :2], rings, rest[:, 2:]], 1)
         # the lane creeps within VIEW of our hero (episode's operations): the steps' frames' creeps, gathered
@@ -777,8 +780,8 @@ class Demo:
         o, d, l = self.lane.own, self.lane.dir, self.lane.left
         px, py = X - o[0], Y - o[1]  # Frame.__call__
         A, B = px * d[0] + py * d[1], px * l[0] + py * l[1]
-        origin, gstep, cells, _ = ground_grid()  # the ground height under each unit
-        G = _ground_np()[3]
+        origin, gstep, cells, _ = ground_grid(self.ground)  # the ground height under each unit
+        G = _ground_np(self.ground)[3]
         gx = np.clip(np.rint((X - origin) / gstep), 0, cells - 1).astype(np.int64)
         gy = np.clip(np.rint((Y - origin) / gstep), 0, cells - 1).astype(np.int64)
         Z = i16v(np.where(zfound, zv[np.minimum(zp, max(len(zv) - 1, 0))] if len(zv) else 0.0, G[gy, gx].astype(np.float64)))

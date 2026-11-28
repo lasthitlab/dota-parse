@@ -17,7 +17,7 @@
 1. [Introduction](#1-introduction)
 2. [The pipeline](#2-the-pipeline)
 3. [Installation](#3-installation)
-4. [Required inputs](#4-required-inputs)
+4. [Map data](#4-map-data)
 5. [Quick Start](#5-quick-start)
 6. [Documentation](#6-documentation)
 7. [License](#7-license)
@@ -95,28 +95,31 @@ uv run pytest tests
 ```
 
 The tests check the layout constants and vocabularies against dotabc, and the parser driver's helpers and the
-fog-table packer on synthetic files.
+fog-map packer on synthetic files, and that the shipped map data loads.
 
-## 4. Required inputs
+## 4. Map data
 
-Two inputs are derived from the game's map and are not shipped. [docs/inputs.md](docs/inputs.md) gives their formats.
+Two inputs are derived from the game's map: the fog-of-war map file and the ground-height grid.
+[docs/inputs.md](docs/inputs.md) gives their formats. They are shipped in `maps/`, one directory per map archive
+(`game/dota/maps/dota.vpk`), extracted by `scripts/map_extract.py` ([docs/map-extract.md](docs/map-extract.md)). The
+parser and the build pick them by the game build (`dotaparse.maps`), as the KV sets are picked:
 
-| input | used by | how it is passed |
+| builds | map data |
+|---|---|
+| 6987-6993, 6995-6997 (one `dota.vpk`, sha256 `7fc24ff1...`) | `maps/7fc24ff13fcbe684/` |
+
+| input | used by | override |
 |---|---|---|
-| Fog-of-war map tables (two files, packed into one by `scripts/fow_pack.py`) | the parser's rune-sight model | `--fow FILE` / `$DOTAPARSE_FOW` (the JVM's `-Ddotaparse.fow`) |
-| Ground-height grid (JSON) | the build's ground-ring inputs | `$DOTAPARSE_GROUND` |
+| Fog-of-war map file (`fow.bin.gz`) | the parser's rune-sight model | `--fow FILE` / `$DOTAPARSE_FOW` (the JVM's `-Ddotaparse.fow`) |
+| Ground-height grid (`ground.json.gz`) | the build's ground-ring inputs | `$DOTAPARSE_GROUND` |
 
-See [docs/map-extract.md](docs/map-extract.md) for how to extract both from the game's `dota.vpk`.
-
-The tables must describe the map of the game version the replays were recorded on. The vocabularies and per-build
-tables, the per-hero and creep attack values among them, come from dotabc.
+For a build no shipped map covers, extract the map of its `dota.vpk` and set both variables. The data must describe
+the map of the game version the replays were recorded on. The vocabularies and per-build tables, the per-hero and
+creep attack values among them, come from dotabc.
 
 ## 5. Quick Start
 
 ```bash
-export DOTAPARSE_FOW=inputs/fow.bin          # scripts/fow_pack.py's output (docs/inputs.md)
-export DOTAPARSE_GROUND=inputs/ground.json   # the ground-height grid (docs/inputs.md)
-
 # 1. parse: REPLAY.dem -> REPLAY.jsonl, REPLAY.items.jsonl, REPLAY.abil.jsonl beside it
 uv run python scripts/parse.py --until 360 --threads 2 replays/*.dem
 ```
@@ -153,7 +156,7 @@ Each manifest record needs `id`, `build` and `pair`. `build` must fall in one of
 - [docs/built-tables.md](docs/built-tables.md): the built directory's Parquet tables and files, and the conversion
   shard.
 - [docs/inputs.md](docs/inputs.md): the fog-of-war tables, the ground-height grid, and what comes from dotabc.
-- [docs/map-extract.md](docs/map-extract.md): how to extract the fog-of-war map tables and ground-height grid from `dota.vpk`.
+- [docs/map-extract.md](docs/map-extract.md): how the shipped map data is extracted from `dota.vpk`.
 - [docs/rune-sight.md](docs/rune-sight.md): the power-rune spot records and the fog-of-war model behind them.
 - [docs/attacks.md](docs/attacks.md): the attack labels (who attacks whom) and their limits.
 - [docs/vector-casts.md](docs/vector-casts.md): the vector-cast labels.
@@ -188,11 +191,14 @@ Each manifest record needs `id`, `build` and `pair`. `build` must fall in one of
 │   ├── convert.py, traj.py,
 │   │   whole.py, expand.py,
 │   │   tokens.py                   # Built tables -> conversion (track streams)
+│   ├── maps.py                     # The shipped map data of a game build
 │   └── consts.py, vocab.py         # Layout constants, vocabularies and attack values (from dotabc)
 ├── scripts
 │   ├── parse.py                    # Parse local replays
 │   ├── build_pack.py               # Build and convert one pack
-│   └── fow_pack.py                 # Pack the fog-of-war tables
+│   ├── map_extract.py              # Extract the map data from dota.vpk
+│   └── fow_pack.py                 # Pack the fog-of-war map file
+├── maps/<id>                       # Map data per dota.vpk: fow.bin.gz, ground.json.gz, meta.json
 ├── tests
 ├── LICENSE
 ├── THIRD_PARTY.md
@@ -203,7 +209,10 @@ Each manifest record needs `id`, `build` and `pair`. `build` must fall in one of
 
 This repository is licensed under the [MIT License](LICENSE). Third-party notices are in
 [THIRD_PARTY.md](THIRD_PARTY.md). Nothing third-party is vendored; the parser's dependencies (clarity and its
-transitive dependencies) are fetched by Maven under their own licences.
+transitive dependencies) are fetched by Maven under their own licences. `scripts/map_extract.py` runs
+[Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat) (ValveResourceFormat, MIT), an
+external tool you install yourself; the shipped map data was extracted with version 20.1.
 
 Dota 2 is a trademark of Valve Corporation. This project is not affiliated with or endorsed by Valve. The repository
-contains no replay files or game assets.
+contains no replay files or game assets. `maps/` holds data derived from the game's map archive (`dota.vpk`): a
+blocker grid, the tree cells and a ground-height grid (THIRD_PARTY.md).

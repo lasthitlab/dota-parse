@@ -50,9 +50,10 @@ final class RuneFog {
     static final float FROM = -10f;
     static final int FULLP = 0xFFFF, WIN = 8;
 
-    // the fog map (-Ddotaparse.fow), loaded once per JVM. Layout, little-endian: int magic "FOW2", int N (grid side),
-    // int nt (trees); N * N cell bytes; nt trees (int state bit, int gx, int gy). The per-offset occluder intervals
-    // (within +-CROP cells) are computed analytically at startup from circle-tangent cell geometry.
+    // the fog map (-Ddotaparse.fow, gzip-compressed when its name ends .gz), loaded once per JVM. Layout, little-endian:
+    // int magic "FOW2", int N (grid side), int nt (trees); N * N cell bytes; nt trees (int state bit, int gx, int gy).
+    // The per-offset occluder intervals (within +-CROP cells) are computed analytically at startup from circle-tangent
+    // cell geometry.
     static final int CROP = 80, S = 2 * CROP + 1;
     static final int N;
     static final byte[] BLOCKER;
@@ -67,8 +68,8 @@ final class RuneFog {
     }
     static {
         String path = System.getProperty("dotaparse.fow");
-        if (path == null) throw new IllegalStateException("-Ddotaparse.fow=FILE (the fog tables, docs/inputs.md) is required; -Ddotaparse.runefog=0 skips rune sight");
-        try (InputStream in0 = new java.io.FileInputStream(path)) {
+        if (path == null) throw new IllegalStateException("-Ddotaparse.fow=FILE (the fog map file, docs/inputs.md) is required; -Ddotaparse.runefog=0 skips rune sight");
+        try (InputStream f = new java.io.FileInputStream(path); InputStream in0 = path.endsWith(".gz") ? new java.util.zip.GZIPInputStream(f) : f) {
             ByteBuffer b = ByteBuffer.wrap(new DataInputStream(in0).readAllBytes()).order(ByteOrder.LITTLE_ENDIAN);
             if (b.getInt() != 0x32574f46) throw new IOException(path + ": bad magic (expected FOW2)");
             N = b.getInt(); int nt = b.getInt();

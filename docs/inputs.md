@@ -1,32 +1,43 @@
 # Required inputs
 
-Two inputs describe the game's map: the fog-of-war tables and the ground-height grid. This repository does not ship
-them and includes no tool to produce them. You supply them, and they must match the map of the game version your
-replays were recorded on. A table from another map version gives wrong rune sight or wrong ground inputs without any
-error.
+Two inputs describe the game's map: the fog-of-war map file and the ground-height grid. `scripts/map_extract.py`
+extracts both from the game's map archive, `game/dota/maps/dota.vpk` ([map-extract.md](map-extract.md)), and this
+repository ships them for the maps of the supported builds:
+
+| builds | directory | files |
+|---|---|---|
+| 6987-6993, 6995-6997 (one `dota.vpk`, sha256 `7fc24ff13fcbe684...`) | `maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
+
+`dotaparse.maps` picks the directory by the game build, the way `dotaparse.vocab.kv_set` picks a KV set: the parser
+by the build in each replay's header (`scripts/parse.py`; `dotaparse.parse.Parser(build=...)`), the build by each
+manifest record's `build`. `$DOTAPARSE_FOW` and `$DOTAPARSE_GROUND`, when set, override the shipped files for every
+build. The data must match the map of the game version the replays were recorded on: data of another map version
+gives wrong rune sight or wrong ground inputs without any error. A build no shipped map covers raises `ValueError`
+unless both variables are set.
 
 Everything else the builder reads comes from dotabc (section 3).
 
 Contents
 
-1. [The fog-of-war tables](#1-the-fog-of-war-tables)
+1. [The fog-of-war map file](#1-the-fog-of-war-map-file)
 2. [The ground-height grid](#2-the-ground-height-grid)
 3. [Tables from dotabc](#3-tables-from-dotabc)
 
 ---
 
-## 1. The fog-of-war tables
+## 1. The fog-of-war map file
 
-The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid. It comes as two map files,
-which `scripts/fow_pack.py` packs into one file (see [map-extract.md](map-extract.md) for how to extract them from
-`dota.vpk`):
+The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid. It comes as two map files
+(`scripts/map_extract.py`'s output), which `scripts/fow_pack.py` packs into one file:
 
 ```bash
 python scripts/fow_pack.py TABLES_DIR OUT.bin
+gzip -n -9 OUT.bin                                  # optional: the parser reads OUT.bin.gz as well
 ```
 
-The parser reads `OUT.bin` through `-Ddotaparse.fow=OUT.bin`. `dotaparse.parse.Parser` and `scripts/parse.py` pass it
-from `--fow` or `$DOTAPARSE_FOW`.
+The parser reads the file through `-Ddotaparse.fow=FILE`, gzip-compressed when the name ends `.gz`.
+`dotaparse.parse.Parser` and `scripts/parse.py` pass `--fow`, else `$DOTAPARSE_FOW`, else the shipped `fow.bin.gz` of
+the replay's map.
 
 ### The two source files (TABLES_DIR)
 
@@ -52,11 +63,11 @@ The layout is little endian:
 The grid's cells are 64 world units. With the default `-Ddotaparse.fowhalf=9472` the grid spans world -9472 to 9472
 on both axes (296 x 64 = 18944).
 
-### Without the tables
+### Without the fog file
 
-Running the parser with `-Ddotaparse.runefog=0` turns rune sight off. No fog tables are read and the items sidecars
-have no `q` lines. `dotaparse.parse.Parser` (and so `scripts/parse.py`) always requires the tables, so to parse without
-them run the JVM directly ([raw-format.md](raw-format.md#6-the-parser-process)).
+Running the parser with `-Ddotaparse.runefog=0` turns rune sight off. No fog file is read and the items sidecars
+have no `q` lines. `dotaparse.parse.Parser` (and so `scripts/parse.py`) always passes a fog file, so to parse without
+one run the JVM directly ([raw-format.md](raw-format.md#6-the-parser-process)).
 
 The rest of the pipeline still runs on such files. The build checks nothing about `q` lines and raises no error, but
 without them no team ever has sight of a spot, so the rune-spot rows' `rst rty rsn` change only through rune spawns
@@ -74,7 +85,8 @@ differs from data built with sight.
 
 The build samples the terrain height around our hero at 32 points (16 directions x radii 200 and 400) for the
 ground-ring inputs: `ground.parquet` `g0..g31` in the lane frame and, in the whole-game build, `w0..w31` in world axes
-([built-tables.md](built-tables.md#4-groundparquet)). The grid is a JSON file named by `$DOTAPARSE_GROUND`:
+([built-tables.md](built-tables.md#4-groundparquet)). The grid is a JSON file (gzip-compressed when its name ends
+`.gz`): the shipped `ground.json.gz` of the game's map, or the file `$DOTAPARSE_GROUND` names:
 
 ```
 {"origin": ORIGIN, "step": STEP, "cells": N, "rows": [[h, h, ...], ...]}     N rows of N integer heights
@@ -88,10 +100,11 @@ ground-ring inputs: `ground.parquet` `g0..g31` in the lane frame and, in the who
 | `rows` | list of lists of int | `rows[gy][gx]` is the height at world `(origin + gx * step, origin + gy * step)` |
 
 - **Lookup.** A sample reads the nearest cell, `round((world - origin) / step)`, clipped to the grid. A point outside
-  the grid reads the edge, so the grid must cover everywhere the POV heroes go, which in these games is the mid lane
-  and its surroundings. Heights are clipped to the int16 range.
-- **Checks.** `dotaparse.obs.ground_grid` reads the file once per process. It raises `RuntimeError` when
-  `DOTAPARSE_GROUND` is unset, and `ValueError` when `rows` is not `cells` rows of `cells` values each.
+  the grid reads the edge, so the grid must cover everywhere the POV heroes go. Heights are clipped to the int16 range.
+- **The shipped grid** covers the whole map: origin -9472, step 64, 296 x 296 points (the fog grid's cell corners),
+  each the height of the map's collision surface ([map-extract.md](map-extract.md#3-the-ground-height-grid)).
+- **Checks.** `dotaparse.obs.ground_grid` reads each file once per process. It raises `ValueError` when `rows` is not
+  `cells` rows of `cells` values each.
 
 ## 3. Tables from dotabc
 

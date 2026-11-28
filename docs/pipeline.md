@@ -48,7 +48,8 @@ python scripts/parse.py [--until 360] [--threads N] [--fow FILE] [--xmx 4g] REPL
 
 - Compressed replays (`.dem.bz2`, `.dem.zst`) are decompressed next to themselves first. A cut replay is fine: the
   decompressor stops at its end, and the parse only needs the replay up to `UNTIL`.
-- The fog tables are required (`--fow` or `$DOTAPARSE_FOW`, [inputs.md](inputs.md)).
+- The fog map file is `--fow` or `$DOTAPARSE_FOW` when given, else the shipped one of each replay's map, by the build
+  in its header ([inputs.md](inputs.md)). One parser JVM runs per fog file.
 - Defaults: `--until 360`, `--threads 2`, `--xmx 4g`.
 - Per replay the script prints one JSON line: `replay`, `build` (`dotaparse.parse.dem_build`: the server build number
   from the replay header), `parse` (`OK` / `FAIL`), `why` (for `OK`, the parse seconds and the byte position where the
@@ -120,7 +121,8 @@ python -m dotaparse.build build OUT DIR... [--heroes Nevermore,Lina,...] [--excl
 - `DIR` is a pack directory: a `manifest` file plus each game's three raw files.
 - `--heroes` keeps only the games with one of the named heroes in the pair, and only those heroes' sides (default all).
 - `--exclude` names a file of game ids to skip, one per line (datacheck's failures).
-- `$DOTAPARSE_GROUND` must name the ground-height grid ([inputs.md](inputs.md)).
+- The ground-height grid is the shipped one of each game's map, picked by the manifest record's `build`
+  (`dotaparse.maps`), or `$DOTAPARSE_GROUND` ([inputs.md](inputs.md)).
 
 Every game gives two episodes, one per mid hero's side. An episode covers the whole game: true game time 0 to
 `UNTIL` from the horn, at one step per 0.1 s. A game is left out, and counted in `skipped_games.json`, when it is in
@@ -247,12 +249,12 @@ of the caller's environment). The defaults are the settings the published data u
 | `clean` | `DOTAPARSE_CLEAN` | `all` | The label-cleaning rules (below), comma-separated, or `all` |
 | `chunk` | (none) | `10` | Games per built chunk and shard |
 
-Two more variables name the required inputs ([inputs.md](inputs.md)):
+Two more variables override the shipped map data ([inputs.md](inputs.md)) for every build:
 
 | variable | read by | meaning |
 |---|---|---|
-| `DOTAPARSE_FOW` | `dotaparse.parse.Parser`, `scripts/parse.py` | The packed fog tables, passed to the JVM as `-Ddotaparse.fow` |
-| `DOTAPARSE_GROUND` | the build (`dotaparse.obs.ground_grid`) | The ground-height grid JSON |
+| `DOTAPARSE_FOW` | `dotaparse.parse.Parser`, `scripts/parse.py` (`dotaparse.maps.fow_file`) | The packed fog map file, passed to the JVM as `-Ddotaparse.fow` |
+| `DOTAPARSE_GROUND` | the build (`dotaparse.maps.ground_file`) | The ground-height grid JSON |
 
 ### The cleaning rules (DOTAPARSE_CLEAN)
 

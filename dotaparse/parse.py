@@ -6,7 +6,7 @@ file), REPLAY.items.jsonl and REPLAY.abil.jsonl (the sidecars) beside it and ans
 "PARSE OK path seconds bytes" (bytes: how much of the replay the pass read; a replay can be cut there and still parse to
 UNTIL) or "PARSE FAIL path why". The raw line format is in docs/raw-format.md.
 
-    p = Parser(until=360)                        # needs the built parser and the fog tables (docs/inputs.md)
+    p = Parser(until=360, build=6997)           # needs the built parser; the fog file of the build's map (maps.fow_file)
     kind, why = p.run(Path("1234.dem"))         # "OK", "seconds bytes" or "FAIL", the reason
 """
 from __future__ import annotations
@@ -17,6 +17,8 @@ import re
 import subprocess
 import threading
 from pathlib import Path
+
+from dotaparse import maps
 
 ROOT = Path(__file__).resolve().parents[1]
 CP = f"{ROOT / 'parser/target/classes'}:{ROOT / 'parser/target/deps'}/*"
@@ -58,16 +60,16 @@ class Parser:
     Args:
         until: game seconds to parse to (the sidecars' horizon too).
         threads: replays the JVM parses at a time.
-        fow: the fog tables file (docs/inputs.md); default $DOTAPARSE_FOW.
+        fow: the fog file (docs/inputs.md); default maps.fow_file(build): $DOTAPARSE_FOW, else the shipped one of the
+            build's map. One JVM reads one fog file, so it parses replays of that map only.
+        build: a game build of the replays' map (dem_build of a replay), to pick the shipped fog file.
         xmx: the JVM heap.
         java: the java executable (Java 21 or newer).
     """
 
     def __init__(self, until: float = 360, threads: int = os.cpu_count() or 2, fow: str | None = None, xmx: str = "12g",
-                 java: str = "java"):
-        fow = fow or os.environ.get("DOTAPARSE_FOW")
-        if not fow:
-            raise RuntimeError("the fog tables are a required input: pass fow= or set DOTAPARSE_FOW (docs/inputs.md)")
+                 java: str = "java", build: int | None = None):
+        fow = fow or maps.fow_file(build)
         u = str(until)
         cmd = [java, "--enable-native-access=ALL-UNNAMED", "-XX:+UseParallelGC", f"-Xmx{xmx}", f"-Ddotaparse.until={u}",
                f"-Ddotaparse.fow={fow}", "-cp", CP, "dotaparse.replay.ParseServe", str(threads), u]

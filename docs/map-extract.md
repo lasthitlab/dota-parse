@@ -1,109 +1,107 @@
-# Extracting map inputs from `dota.vpk`
+# Extracting the map data from `dota.vpk`
 
-The two map-derived inputs described in [inputs.md](inputs.md) — the fog-of-war map tables (`$DOTAPARSE_FOW`) and the
-ground-height grid (`$DOTAPARSE_GROUND`) — are **not** available in `SteamDatabase/GameTracking-Dota2` (which only
-tracks text/KV/schema diffs, not binary map VPKs). They must be extracted from the `game/dota/maps/dota.vpk` matching
-the server build of the replays you parse.
+`scripts/map_extract.py` builds the two map-derived inputs ([inputs.md](inputs.md)) from the game's map archive,
+`game/dota/maps/dota.vpk`: the fog-of-war map files (packed by `scripts/fow_pack.py` into the parser's fog file) and the
+ground-height grid. Every value comes from a file in the archive by the rules below, except the level offset
+(section 4), a constant the archive does not store. `maps/<id>/` ships the result for the supported builds.
 
-## Prerequisites
+Contents
 
-- **Map archive**: `<Dota2>/game/dota/maps/dota.vpk`
-- **Source 2 extractor**: [`Source2Viewer-CLI`](https://github.com/ValveResourceFormat/ValveResourceFormat) (to
-  decompile `.vents_c` / `.vwrld_c` / `.vphys_c`, dump `.gnv`, and export glTF 2.0)
-- **Python packages**: `numpy` (plus `trimesh` for glTF raycasting, `vpk` for raw binary extraction)
-
-Relevant files inside `dota.vpk`:
-
-| Internal path | Contents |
-|---|---|
-| `maps/dota/world.vwrld_c`, `maps/dota/world_physics.vphys_c` | Compiled world geometry and physics collision meshes |
-| `maps/dota.vhcg` | Valve Height Cache Grid (ground height trace acceleration structure) |
-| `maps/dota.gnv` | 64-unit GridNav (walkability, blockers, height layers) |
-| `maps/dota/entities/default_ents.vents_c` | Compiled map entity lump (`ent_dota_tree`, `ent_fow_blocker_node`, etc.) |
-| `maps/dota.trm` | Static map terrain/tree auxiliary binary |
+1. [Running it](#1-running-it)
+2. [The files it reads](#2-the-files-it-reads)
+3. [The grid and the ground surface](#3-the-grid-and-the-ground-surface)
+4. [The blocker grid](#4-the-blocker-grid)
+5. [The tree bits](#5-the-tree-bits)
+6. [The outputs](#6-the-outputs)
+7. [The shipped map data](#7-the-shipped-map-data)
 
 ---
 
-## 1. Ground-height grid (`$DOTAPARSE_GROUND`)
-
-Target format ([inputs.md](inputs.md#2-the-ground-height-grid)):
-
-```json
-{"origin": -9472, "step": 64, "cells": 296, "rows": [[h, ...], ...]}
-```
-
-`rows[gy][gx]` is the integer ground `Z` height at world `(origin + gx * step, origin + gy * step)`.
-
-### Extraction from `dota.vpk`
-
-1. **Export terrain geometry to glTF and raycast downwards (recommended offline method)**:
-   ```bash
-   Source2Viewer-CLI -i /path/to/game/dota/maps/dota.vpk \
-     --vpk_filepath "maps/dota/world.vwrld_c" \
-     -o out/world.gltf --gltf_export_format gltf
-   ```
-   (Or export `maps/dota/world_physics.vphys_c` for collision geometry.)
-   Load the terrain mesh in Python (e.g. `trimesh`), filter out non-ground geometry (foliage/props/triggers), and cast
-   vertical rays from `(origin + gx * step, origin + gy * step, +4096)` along `(0, 0, -1)` for every `(gx, gy)` in
-   `[0, cells)`, rounding each hit's `Z` to `int`.
-
-2. **Alternative — parse `maps/dota.vhcg` directly**:
-   Extract `maps/dota.vhcg` from `dota.vpk`, decode its Source 2 compiled resource / KV3 height grid block, and
-   resample onto `(origin, step, cells)`.
-
-3. **Validation**: Compare sampled heights at known landmarks (river, mid high ground, tier-1 towers) against the
-   in-game Bot API `GetGroundHeight(Vector(x, y, 0))`.
-
----
-
-## 2. Fog-of-war map tables (`$DOTAPARSE_FOW`)
-
-`scripts/fow_pack.py` packs only **two** map-derived files into a `FOW2` binary (`~117 KB`). The per-offset
-shadow-casting tables are map-independent and computed analytically inside `RuneFog.java` at startup.
-
-### 2.1 `tree_bit_to_cell.json`
-
-Format: `[{"bit": int, "gx": int, "gy": int}, ...]`.
-
-1. Decompile the default entity lump from `dota.vpk`:
-   ```bash
-   Source2Viewer-CLI -i /path/to/game/dota/maps/dota.vpk \
-     --vpk_filepath "maps/dota/entities/default_ents.vents_c" \
-     -d -o out/default_ents.ents
-   ```
-2. Extract all `classname == "ent_dota_tree"` entities, recording their tree index (`bit` in
-   `CDOTA_DataRadiant.m_bWorldTreeState`) and world `(x, y)` origin.
-3. Convert world coordinates to the 296 x 296 grid (`origin = -9472`, `step = 64`, matching `RuneFog.cell`):
-   ```python
-   gx = math.floor((x + 9472.0) / 64.0)
-   gy = math.floor((y + 9472.0) / 64.0)
-   ```
-4. **Validation**: Verify against a replay with a cut tree (Tango / Quelling Blade) that the flipped bit in
-   `m_bWorldTreeState` maps to the cut tree's `(gx, gy)`.
-
-### 2.2 `blocker_grid.bin`
-
-Format: `uint8[296 * 296]`, x-major (`index = gx * 296 + gy`), 64-unit cells over `[-9472, 9472]`:
-
-- `0x1f` (low 5 bits): discrete height level (`0..31`, 128-unit terrain steps)
-- `0x80`: static tree cell (cleared dynamically when its `m_bWorldTreeState` bit is `0`)
-- `0x40`: blocker active when `ch <= vh` (same/lower elevation blockers, e.g. cliff walls / FoW blocker nodes)
-- `0x20`: blocker active when `ch > vh` (higher elevation terrain blocking vision from low ground)
-
-Construction from `dota.vpk`:
-1. Quantize the ground height at each 64-unit cell `(gx, gy)` into 5-bit elevation levels (`0x1f`).
-2. Set `0x80` on every `(gx, gy)` listed in `tree_bit_to_cell.json`.
-3. Parse `maps/dota.gnv` (via `Source2Viewer-CLI`) and `default_ents.vents_c` (`ent_fow_blocker_node` and cliff /
-   high-ground transitions) to populate `0x40` and `0x20`.
-
-### 2.3 Packing
-
-Put `blocker_grid.bin` and `tree_bit_to_cell.json` in `TABLES_DIR` and pack them:
+## 1. Running it
 
 ```bash
-python scripts/fow_pack.py TABLES_DIR inputs/fow.bin
-export DOTAPARSE_FOW=inputs/fow.bin
+python scripts/map_extract.py --vpk GAME/game/dota/maps/dota.vpk --vrf Source2Viewer-CLI --out OUT [--work DIR]
 ```
 
-If rune sight (`q` lines) is not needed, pass `-Ddotaparse.runefog=0` to the JVM parser to skip fog tables completely
-([inputs.md](inputs.md#without-the-tables)).
+- `--vrf` is the [Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat) executable
+  (ValveResourceFormat, VRF, MIT licence), an external tool you install. The maps of builds 6987 and later need VRF 20.1
+  or newer: older versions fail on their entity lumps and physics model. The shipped data was extracted with VRF 20.1
+  (20.1.7467+9e2e6c7f).
+- `--work` keeps the unpacked and decompiled files (about 50 MB); by default they go to a temporary directory.
+- Python needs only numpy.
+
+## 2. The files it reads
+
+VRF unpacks these from the archive and decompiles the compiled ones:
+
+| file | what is read |
+|---|---|
+| `maps/dota/entities/default_ents.vents_c` | The entity lump: `worldspawn` (the fog grid bounds and the height step), `ent_dota_tree`, `ent_fow_blocker_node`; its `DATA` block's `m_childLumps` list |
+| `maps/dota/entities/world_layer_*.vents_c` | The child entity lumps; the `*_base` layers hold more `ent_dota_tree` entities |
+| `maps/dota/world_physics.vmdl_c` | The world's collision meshes, exported by VRF to glTF (`.glb`) with each mesh's interaction layers |
+| `maps/dota.gnv` | The GridNav: only its cell size, checked to be 64 |
+| `maps/dota.trm` | The compiled tree list: a cross-check of the tree order (section 5) |
+
+## 3. The grid and the ground surface
+
+- **Grid.** `worldspawn`'s `_dotatilegrid_fogbounds_min` and `_max` give the bounds, -9472 to 9472 on both axes. The
+  cells are the GridNav's 64 units, so the grid is 296 x 296. Cell `(gx, gy)` spans `[-9472 + 64 gx, -9472 + 64 (gx +
+  1))` on x, and the same on y; its centre is 32 further.
+- **Ground surface.** The ground height `z` at a point is that of the highest upward-facing triangle the vertical line
+  through the point meets, among the collision meshes of the plain world (no interaction layer) and of the npcclip /
+  playerclip layers. The water and window meshes are left out. The clip mesh decides a few interior cells (a clip
+  volume above the terrain). A point no mesh covers gets `z = 0`: on the 7.42 map 3316 of the 87616 cell centres, all
+  within 23 cells (1472 units) of the grid's edge.
+
+## 4. The blocker grid
+
+`blocker_grid.bin` holds one byte per cell, x-major (index `gx * 296 + gy`):
+
+| bits | rule |
+|---|---|
+| `0x1f` height level | The ground `z` at the cell centre, as the count of thresholds `96 + 128 i` (`i` 0..30) at or below `z + 0.01`. The step 128 is `worldspawn`'s `_dotatilegrid_stepheight`. |
+| `0x20` cliff edge | A cell not on the grid's outer ring with a 4-neighbour (not diagonal) of strictly lower level |
+| `0x40` fog blocker | Every cell holding an `ent_fow_blocker_node` origin, the cell index clamped into the grid (a few nodes lie just outside it) |
+| `0x80` tree | Every cell holding an `ent_dota_tree` origin |
+
+- **Level offset 96.** The first threshold sits 3/4 of a step above 0, so a surface modelled at 96 is level 1. The
+  archive does not store this value.
+- **Tolerance 0.01.** The mesh vertices are float32, so a flat surface modelled exactly on a threshold can come out a
+  little below it (95.9996 for 96). Adding 0.01 to `z` puts such a surface on its threshold.
+
+## 5. The tree bits
+
+A replay networks the trees' state as bits (`m_bWorldTreeState`). Bit `k` is the `k`-th `ent_dota_tree` entity in this
+order: first the child lumps, in the order of the parent lump's `m_childLumps` list, each lump in file order, then the
+parent lump (`default_ents`) in file order. `tree_bit_to_cell.json` gives each bit's cell. `maps/dota.trm` lists the
+trees in the same order. `meta.json` records how many of its records match: all 2394 trees of the 7.42 map, with 9
+more records at the file's end that are no tree entity.
+
+## 6. The outputs
+
+| file | content |
+|---|---|
+| `blocker_grid.bin` | uint8 `[296 * 296]` (section 4) |
+| `tree_bit_to_cell.json` | `[{"bit", "gx", "gy"}]` (section 5) |
+| `ground.json` | `{"origin": -9472, "step": 64, "cells": 296, "rows": ...}`: `rows[gy][gx]` is the ground `z`, rounded to an integer, at the cell corner `(-9472 + 64 gx, -9472 + 64 gy)`, 0 where no mesh covers it ([inputs.md](inputs.md#2-the-ground-height-grid)) |
+| `meta.json` | The archive's sha256, the VRF version, the grid, the constants (level offset 96, tolerance 0.01, the step height and where it comes from), the rules as text, and counts: trees per lump, `.trm` agreement, blocker nodes and cells, the meshes and which are used, cells without ground, the flag histogram |
+
+`python scripts/fow_pack.py OUT FOW.bin` packs the first two into the parser's fog file ([inputs.md](inputs.md)).
+
+## 7. The shipped map data
+
+`maps/<id>/`, `<id>` the first 16 hex digits of the archive's sha256, holds:
+
+| file | made from |
+|---|---|
+| `fow.bin.gz` | `fow_pack.py` of `blocker_grid.bin` and `tree_bit_to_cell.json`, then `gzip -n -9` |
+| `ground.json.gz` | `ground.json`, `gzip -n -9` |
+| `meta.json` | `meta.json` |
+
+`dotaparse.maps.MAPS` maps the game builds to `<id>`:
+
+| builds | archive sha256 | directory |
+|---|---|---|
+| 6987-6993, 6995-6997 | `7fc24ff13fcbe6840e5b9d76beb23f681368ecd2aa8b32a1e31e3cda959bd304` | `maps/7fc24ff13fcbe684/` |
+
+To add a map, extract it, pack and compress its files into `maps/<id>/`, and add its builds to `MAPS`.

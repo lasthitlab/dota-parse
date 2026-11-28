@@ -2,7 +2,7 @@
 
     python scripts/fow_pack.py TABLES_DIR OUT.bin
 
-TABLES_DIR holds the map-derived inputs described in docs/inputs.md (this repository does not ship them):
+TABLES_DIR holds the two map files scripts/map_extract.py writes (docs/inputs.md, docs/map-extract.md):
     blocker_grid.bin           uint8 [296 * 296], x-major: bit 0x80 tree, 0x40 / 0x20 blocker kinds, 0x1f height level
     tree_bit_to_cell.json      [{"bit", "gx", "gy"}]: the cell of each bit of the replay's tree-state words
 

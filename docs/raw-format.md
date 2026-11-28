@@ -434,9 +434,9 @@ java --enable-native-access=ALL-UNNAMED -Xmx4g -Ddotaparse.until=UNTIL_S -Ddotap
 |---|---|---|
 | `-Ddotaparse.until=S` | 600 | The horizon of the items and abilities parsers. Under `ParseServe` it must equal the `UNTIL_S` argument (the lane parser takes its horizon from the argument), or `ParseServe` refuses to start. |
 | `-Ddotaparse.partial=1` | off | A replay that ends before `UNTIL` is not a failure (`1` or `true`) |
-| `-Ddotaparse.fow=FILE` | none | The packed fog tables ([inputs.md](inputs.md)). Required unless rune sight is off. |
+| `-Ddotaparse.fow=FILE` | none | The packed fog map file, gzip-compressed when its name ends `.gz` ([inputs.md](inputs.md)). Required unless rune sight is off. |
 | `-Ddotaparse.fowhalf=H` | 9472 | Half-width of the fog grid in world units (the stock map's 296 x 296 grid of 64-unit cells). It can be set smaller. |
-| `-Ddotaparse.runefog=0` | on | Turns rune sight off: no `q` lines, and no fog tables are read |
+| `-Ddotaparse.runefog=0` | on | Turns rune sight off: no `q` lines, and no fog file is read |
 | `-Ddotaparse.fogstat=true` | off | Prints counters of the rune-sight model to stderr after each replay (read with `Boolean.getBoolean`, so it takes `true`, not `1`) |
 
 ### Standalone parsers

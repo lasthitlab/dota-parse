@@ -3,7 +3,7 @@ __pycache__/
 .venv/
 uv.lock
 parser/target/
-# inputs and outputs that must never be committed: game-derived tables, replays, parses
+# inputs and outputs that must never be committed: replays, parses, unpacked map files (maps/ ships only .gz and json)
 *.dem
 *.dem.bz2
 *.dem.zst

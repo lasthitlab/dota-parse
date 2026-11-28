@@ -3,8 +3,9 @@
     python scripts/parse.py [--until 360] [--threads N] [--fow FILE] REPLAY.dem ...
 
 Each REPLAY.dem gets REPLAY.jsonl, REPLAY.items.jsonl and REPLAY.abil.jsonl beside it (docs/raw-format.md). Compressed
-replays (.dem.bz2 / .dem.zst) are decompressed next to themselves first. The fog tables (--fow or $DOTAPARSE_FOW) are a
-required input (docs/inputs.md).
+replays (.dem.bz2 / .dem.zst) are decompressed next to themselves first. The fog file is --fow or $DOTAPARSE_FOW when
+given, else the shipped one of each replay's map (dotaparse.maps, by the build in the replay header): one parser JVM per
+map.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from dotaparse import maps
 from dotaparse.mid import mid_pair
 from dotaparse.parse import Parser, dem_build, lane_ok
 from dotaparse.util import print0
@@ -37,20 +39,24 @@ def main() -> None:
     ap.add_argument("--threads", type=int, default=2); ap.add_argument("--fow"); ap.add_argument("--xmx", default="4g")
     a = ap.parse_args()
     dems = [plain(p) for p in a.replays]
-    parser = Parser(a.until, a.threads, a.fow, a.xmx)
+    groups: dict[str, list[Path]] = {}  # fog file -> its replays, in order
+    for dem in dems:
+        groups.setdefault(a.fow or maps.fow_file(dem_build(dem)), []).append(dem)
+    for fow, group in groups.items():
+        parser = Parser(a.until, a.threads, fow, a.xmx)
 
-    def one(dem: Path) -> dict:
-        kind, why = parser.run(dem)
-        rec = {"replay": str(dem), "build": dem_build(dem), "parse": kind, "why": why}
-        if kind == "OK":
-            lane = dem.with_suffix(".jsonl")
-            c_ok, h_ok = lane_ok(lane)
-            rec.update(clock_ok=c_ok, heroes_ok=h_ok, pair=mid_pair(lane)["pair"])
-        return rec
-    with ThreadPoolExecutor(a.threads) as ex:
-        for rec in ex.map(one, dems):
-            print0(json.dumps(rec))
-    parser.close()
+        def one(dem: Path) -> dict:
+            kind, why = parser.run(dem)
+            rec = {"replay": str(dem), "build": dem_build(dem), "parse": kind, "why": why}
+            if kind == "OK":
+                lane = dem.with_suffix(".jsonl")
+                c_ok, h_ok = lane_ok(lane)
+                rec.update(clock_ok=c_ok, heroes_ok=h_ok, pair=mid_pair(lane)["pair"])
+            return rec
+        with ThreadPoolExecutor(a.threads) as ex:
+            for rec in ex.map(one, group):
+                print0(json.dumps(rec))
+        parser.close()
 
 
 if __name__ == "__main__":

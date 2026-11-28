@@ -22,12 +22,21 @@ the parser, pip/uv for the Python package) under their own licences.
 | pyarrow | Apache-2.0 |
 | orjson | Apache-2.0 or MIT |
 
+## External tools (not vendored)
+
+| Tool | Version | Licence | Used by |
+|---|---|---|---|
+| [Source2Viewer-CLI](https://github.com/ValveResourceFormat/ValveResourceFormat) (ValveResourceFormat, VRF) | 20.1 (20.1.7467+9e2e6c7f) for the shipped map data | MIT, Copyright (c) 2015 ValveResourceFormat Contributors | `scripts/map_extract.py`, which runs it to unpack and decompile the map archive; install it yourself to extract a map |
+
 ## Game data
 
-This repository contains no files extracted from the game or its replays. The parser reads replays you provide. The
-fog-of-war tables and the ground-height grid are required inputs that you supply (docs/inputs.md). The vocabularies
-and per-build tables, including the per-hero and creep attack values the build reads (attack point, projectile speed),
-come from dotabc, which generates them from [GameTracking-Dota2](https://github.com/SteamDatabase/GameTracking-Dota2)
-at one pinned commit per game build (dotabc's `tables/SOURCES.md`): build 6987 for the games of builds 6980-6993, build
-6997 for builds 6995-6997.
+This repository contains no replays and no game files. The parser reads replays you provide. `maps/<id>/` holds data
+derived from one game map archive (`game/dota/maps/dota.vpk`, `<id>` the first 16 hex digits of its sha256) by
+`scripts/map_extract.py` (docs/map-extract.md): the fog-of-war map file (a 296 x 296 grid of height levels and blocker
+flags, and the grid cell of each tree) and the ground-height grid, with a `meta.json` recording the archive's sha256 and
+the VRF version. The vocabularies and per-build tables, including the per-hero and creep attack values the build reads
+(attack point, projectile speed), come from dotabc, which generates them from
+[GameTracking-Dota2](https://github.com/SteamDatabase/GameTracking-Dota2) at one pinned commit per game build (dotabc's
+`tables/SOURCES.md`): build 6987 for the games of builds 6980-6993, build 6997 for builds 6995-6997.
+
 Dota 2 is a trademark of Valve Corporation. This project is not affiliated with Valve.
