@@ -79,7 +79,8 @@ final class RuneFog {
         int nr = S * S;
         R_ANG = new double[nr]; R_A0 = new double[nr]; R_A1 = new double[nr]; R_B0 = new double[nr]; R_B1 = new double[nr];
         R_BASE = new float[nr]; R_BASEB = new float[nr];
-        double radA = Math.sqrt(0.5), radB = 90.0 / 64.0, smallB = 1.03248;
+        // smallB: the tree interval's half-angle when the viewer stands inside the tree's 90-unit circle (no tangent), a round value
+        double radA = Math.sqrt(0.5), radB = 90.0 / 64.0, smallB = 1.0;
         for (int dx = -CROP; dx <= CROP; ++dx) for (int dy = -CROP; dy <= CROP; ++dy) {
             int r = (dx + CROP) * S + dy + CROP;
             double bx = dx - 0.5, by = dy - 0.5, db2 = bx * bx + by * by, db = Math.sqrt(db2);

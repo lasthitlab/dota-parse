@@ -124,8 +124,11 @@ For one viewer at height level `vh` with radius `r`, the model collects **occlud
 interval with a base distance, cast by the blocking cells within `r`. `RuneFog` precomputes a per-offset table at
 startup for offsets `(dx, dy)` within +-80 cells: each offset holds the cell's polar angle and its occluder interval in
 each of two cases (non-tree blocker: circle of radius `sqrt(0.5)` at `(dx, dy)`, `base = dx^2 + dy^2`; tree blocker:
-circle of radius `90/64` at `(dx - 0.5, dy - 0.5)`, `baseb = (dx - 0.5)^2 + (dy - 0.5)^2`). A blocking cell at height
-level `ch` casts:
+circle of radius `90/64` at `(dx - 0.5, dy - 0.5)`, `baseb = (dx - 0.5)^2 + (dy - 0.5)^2`). An interval spans the
+circle's polar angle plus and minus its tangent half-angle, `asin(radius / distance)`. When the viewer stands inside the
+circle there is no tangent. That happens only in the tree case, for the offsets `(0..1, 0..1)`: the viewer is inside the
+tree's 90-unit circle. The half-angle there is 1.0 radian, a round value. On two public replays the rune-sight lines are
+identical to those of the earlier constant 1.03248. A blocking cell at height level `ch` casts:
 
 | cell | casts |
 |---|---|
