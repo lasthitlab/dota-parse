@@ -1,0 +1,31 @@
+[project]
+name = "dotaparse"
+version = "0.1.0"
+description = "Dota 2 replay parsing into the mid-lane BC tables: the clarity-based parser, the table builder and the stream conversion"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy==2.5.4",
+    "pyarrow==26.0.0",
+    "orjson==3.13.0",
+    # the vocabularies, game tables and stream format (installed from its repository at a pinned commit)
+    "dotabc",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.uv.sources]
+dotabc = { git = "https://github.com/lasthitlab/dota-bc-bot", rev = "8273f948317707d5f9aa33b9be31587a3f7180f0" }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["dotaparse"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"dotaparse/data" = "dotaparse/data"

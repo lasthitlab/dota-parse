@@ -1,0 +1,337 @@
+# Built tables and the conversion shard
+
+`python -m dotaparse.build build OUT DIR...` writes a **built directory**: `OUT/train/` and `OUT/test/`, each with the
+Parquet tables and files below. The conversion turns built directories into the track streams that dotabc reads
+(section 8). The schemas here are the `pa.schema` definitions in `dotaparse/build.py`, `dotaparse/stepdata.py` and
+`dotaparse/obs.py`; the code is the reference.
+
+This document describes the default recipe (`DOTAPARSE_V6=1`, `DOTAPARSE_TOWERS=1`, `DOTAPARSE_CLEAN=all`,
+[pipeline.md](pipeline.md#10-the-recipe-and-its-environment-variables)). Columns marked **V6** exist only in the
+whole-game build, and `lm` only with the `mask` cleaning rule.
+
+Contents
+
+1. [Conventions](#1-conventions)
+2. [units.parquet](#2-unitsparquet)
+3. [steps.parquet](#3-stepsparquet)
+4. [ground.parquet](#4-groundparquet)
+5. [abil.parquet, casts.parquet, mods.parquet](#5-abilparquet-castsparquet-modsparquet)
+6. [items, item_labels, kills, vecs](#6-items-item_labels-kills-vecs)
+7. [episodes.json, flags, skipped_games.json, vocab.json](#7-episodesjson-flags-skipped_gamesjson-vocabjson)
+8. [The conversion shard](#8-the-conversion-shard)
+
+---
+
+## 1. Conventions
+
+- **Episodes.** Each (match, side) is one episode, from the horn (true game time 0) to `UNTIL` (360 s by default).
+  The side is the **POV hero**, "our hero"; the other mid hero is "their hero". `ep` is the episode's index in its
+  split's `episodes.json`.
+- **Steps.** One step is 0.1 s; step 0 is the horn. A step sees the first replay frame at or after its time. A click is
+  placed on the last step whose frame is before the click, because the bot sees, then orders.
+- **The lane frame.** `x y`, `fx fy`, `sx sy`, `px py` and `g0..g31` are in the POV side's lane frame. Its origin is
+  our mid tier 1 tower. `+x` (along) points from that tower toward their mid tier 1, and `+y` (across) is `along` turned
+  90 degrees to the left. The `w*` columns hold the same quantities in world axes.
+- **ent codes.** Unit columns named `ent` or `tgt` use one code: -1 our hero, -2 their hero, `-20 + k` rune spot `k`
+  (kind 6), otherwise the entity index.
+- **Integers.** Values are rounded and clipped to their column's type (`obs.i16` for int16).
+- **Compression.** Every table is written with zstd.
+
+## 2. units.parquet
+
+One row per unit per step. A step's rows are:
+
+- our hero;
+- their hero, while it is alive and our team sees it (V6: or as a remembered "fog" row, below);
+- the lane creeps within 1600 of our hero: ours, and theirs when our team sees them;
+- each team's mid tier 1 and 2 towers while alive (kind 5);
+- V6: the two power-rune spots (kind 6), at every step that has unit rows.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | uint16 | Step |
+| `ent` | int16 | ent code (section 1) |
+| `kind` | uint8 | 0 our hero, 1 their hero, 2 melee, 3 ranged, 4 siege creep, 5 tower, 6 rune spot |
+| `side` | uint8 | 0 us, 1 them |
+| `x y z` | int16 | Position, lane frame, world units. `z` is the height. |
+| `hp` | uint8 | Health fraction x 255 |
+| `health` | uint16 | Raw health (creeps and towers only) |
+| `tgt` | int16 | The attack target. Always -1 in tables built from replays, which do not network attack targets. |
+| `seen` | uint8 | Their hero: visible to our team. Other rows 1. |
+| `fx fy` | int8 | Facing in the lane frame x 100 |
+| `act` | int16 | Activity (`ACT_DOTA_*`: `m_NetworkActivity` in the replay, `GetAnimActivity` in the bot API) |
+| `lage` | uint8 | Time since the unit's last attack in 1/30 s (255: none or longer) |
+| `inc` | uint8 | Attack projectiles launched at it in the last 1 s |
+| `sp` | uint8 | 1 when its last attack projectile was launched within 2 s at a unit of the step's rows |
+| `sx sy` | int16 | That target's position less its own, lane frame |
+| `dmg` | int16 | Attack damage: the mean of min and max, plus the bonus |
+| `spa` | int16 | Seconds per attack, in ms, at the unit's attack speed |
+| `apt` | int16 | Attack point, in ms (the KV value, not scaled by attack speed) |
+| `proj` | int16 | Projectile speed (0 melee) |
+| `rng` | int16 | Attack range (the replay's base range) |
+| `armor` | int16 | Armor x 10 (a creep's or tower's; 0 for a hero, because the bot API gives no hero armor) |
+| `rngb` | int16 | The attack range bonus that the bot's `GetAttackRange` includes and `rng` lacks (Dragon Lance / Hurricane Pike, dragon form, Enchant Totem); 0 on creeps and towers |
+| `hlvl` | uint8 | A hero's level (theirs only on rows where they are seen); 0 for non-heroes |
+| `bdp` | uint8 | A tier 2+ tower's backdoor protection: on unless an enemy creep was within 900 in the last 15 s. 0 for non-towers and tier 1 towers, which have none. |
+| `wx wy` | int16 | **V6.** World position |
+| `wfx wfy` | int16 | **V6.** Facing, world axes, x 100 |
+| `wsx wsy` | int16 | **V6.** Shot target less position, world axes |
+| `fog` | uint16 | **V6.** Their hero's remembered row: steps since the last sighting. 0 on a seen row. |
+| `vh vmh vm vmm vhr vmr` | int16 | **V6.** A hero's health, max health, mana, max mana, health regen x 100, mana regen x 100 (from the lane file's frames and the items sidecar's `r` lines) |
+| `rst` | int8 | **V6.** Rune-spot rows: our team's record status, 0 unknown, 1 available, 2 missing ([rune-sight.md](rune-sight.md)) |
+| `rty` | int8 | **V6.** Rune-spot rows: the record's rune type (-1 none) |
+| `rsn` | uint16 | **V6.** Rune-spot rows: steps since the record's stamp, capped at 6000 |
+
+Where the values come from:
+
+- **Attack stats.** They come from the lane file's `s` lines and `dotaparse/data/unit_attack.json`, which supplies
+  what a replay does not network (attack point, projectile speed). They stand in for the bot API's `GetAttackDamage`,
+  `GetSecondsPerAttack`, `GetAttackPoint`, `GetAttackProjectileSpeed` and `GetAttackRange`. All stats are 0 from a lane
+  file without `s` lines.
+- **Towers.** A tower row carries its place, health and attack projectiles. The rest is constant from the game's
+  KV: max health and attack stats, no activity, no last attack time, facing 0, height the ground's.
+- **Visibility.** `seen` is the game's own visibility from the frame's `vis` field.
+- **Remembered rows (V6).** A fog row appears at each step with unit rows where their hero is alive but not seen,
+  after a sighting. It is a copy of the last seen row at the new step, with `seen` 0, `fog` set, no activity, attack or
+  launches (`act` 0, `lage` 255, `inc sp sx sy wsx wsy` 0), and the level, vitals and modifiers as last seen. Their
+  hero's death clears the memory.
+- **Rune-spot rows (V6).** `x y` are the spot's lane-frame position, `wx wy` its world position, `z` its ground,
+  `tgt` -1 and `lage` 255.
+
+## 3. steps.parquet
+
+One row per labelled step. A step with no row is a no-op.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | uint16 | Step |
+| `type` | uint8 | 1 move (move, move-to and attack-move count as move), 2 attack, 3 hold, 4 cast, 5 stop |
+| `tgt` | int16 | An attack's target (ent code; a rune pickup is an attack on the spot's code). A cast's raze index 0-2, -1 another ability. |
+| `px py` | int16 | A move's destination, lane frame |
+| `n` | uint8 | The orders in the step |
+| `wpx wpy` | int16 | **V6.** The click's world point |
+| `lm` | uint8 | Label mask (the `mask` rule): 1 means no type, cell or target loss |
+
+- **Several orders in one step.** The latest one is the label, because it is what stands after the step.
+- **Dropped orders.** Orders of another type are dropped, and so are moves without a destination.
+- **Cleaning.** The clicks are cleaned before labelling ([pipeline.md](pipeline.md#5-build)).
+
+## 4. ground.parquet
+
+One row per step.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | uint16 | Step |
+| `g0..g31` | int16 | The ground height around our hero, lane frame. Sample `2k + j` lies at radius 200 (`j` 0) or 400 (`j` 1), in direction `k x 22.5` degrees from `along` toward `across`. Each reads the nearest cell of the ground grid ([inputs.md](inputs.md)). |
+| `mana cd1 cd2 cd3 learned` | int16 | Legacy Shadow Fiend raze columns kept for the layout (our mana, each raze's cooldown left in 0.01 s, razes learnt) |
+| `w0..w31` | int16 | **V6.** The same ground ring in world axes (direction from `+x` toward `+y`) |
+| `tod` | int16 | **V6.** Time of day x 10000 |
+| `alive` | uint8 | **V6.** Their hero alive |
+
+## 5. abil.parquet, casts.parquet, mods.parquet
+
+### abil.parquet
+
+Each step's ability slots: slots 0-5 of `m_vecAbilities` that hold an ability. Talents and `generic_hidden` are left
+out. Every column is int16 except `ep` (int32).
+
+| column | meaning |
+|---|---|
+| `ep step` | Episode, step |
+| `who` | 0 our hero, 1 theirs |
+| `slot` | Slot 0-5 |
+| `ab` | Ability id: the index in dotabc's ability vocabulary + 1, 0 unknown |
+| `lvl` | Level |
+| `ph` | 1 in the ability phase |
+| `cd` | Cooldown left in 0.1 s |
+| `mc` | Mana cost |
+| `ok` | Castable now: levelled, activated, off cooldown, enough mana |
+| `ch` | Charges |
+| `hd ac tg au` | Hidden, activated, toggled on, autocast on |
+
+Our hero's rows have every field. Their hero's rows exist only at steps where our team sees them, and hold only what
+a human sees in the game's interface: `ab`, `ph` (the cast animation), `hd ac tg au`. The rest is fixed: `lvl` 0,
+`cd` -1, `mc` 0, `ch` 0 (mana cost and charges would reveal the level), `ok` 0 (castability would reveal readiness).
+
+### casts.parquet
+
+Each cast click (order types 5 cast at a point, 6 cast on a unit, 7 tree, 8 no target, 9 toggle, 20 autocast), at the
+step where the click is placed. A cast click while that ability is already in its phase (an earlier click started the
+wind-up) gives no row and no step label.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | int16 | Step |
+| `dt` | float32 | The click's aligned time from the episode's start (s) |
+| `ty` | int16 | Order type |
+| `slot` | int16 | Ability slot (-1 for an item) |
+| `ab` | int16 | Ability id (0 for an item or unknown) |
+| `item` | int16 | 1 for an item cast |
+| `tgt` | int16 | The unit target, ent code (-9 none) |
+| `px py` | int16 | The point, lane frame (0 0 none) |
+| `beh` | int16 | The ability's behaviour bits: 1 no target, 2 unit target, 4 point, 8 AoE, 16 channelled, 32 toggle, 64 autocast, 128 passive, 256 vector targeting, 512 immediate, 1024 directional |
+| `iid` | int16 | For an item cast, the item id (dotabc's item ids; 0 unknown) |
+| `wpx wpy` | int16 | **V6.** The point, world axes |
+
+`slot` and `ab` identify the ability through the order's `ab` (the ability's entity index), joined to the abilities
+sidecar's `ai`.
+
+### mods.parquet
+
+The modifiers the bot API shows on each unit row at a step. Every column is int16 except `ep` (int32).
+
+| column | meaning |
+|---|---|
+| `ep step` | Episode, step |
+| `ent` | The unit's ent code |
+| `mod` | Modifier id in dotabc's modifier vocabulary (from 1) |
+| `rem` | Remaining duration in 0.1 s (`GetModifierRemainingDuration`; -1 permanent) |
+| `st` | Stack count |
+
+- **Which modifiers.** The vocabulary's "own" names appear on our hero only, and an unseen unit shows none.
+- **Remaining duration.** The game's `duration - (game time - creation time)`. The offset between the items sidecar's
+  clock and the creation times is estimated per game as the median over the additions.
+- **Fog rows (V6).** A remembered row carries their hero's modifiers as last seen.
+
+## 6. items, item_labels, kills, vecs
+
+### items.parquet
+
+Our hero's inventory as spans of steps `[s0, s1)`.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `kind` | int8 | 0: inventory slot `a` holds `item`. 1: the effect modifier of item `a` (a tango's heal, a salve's, a clarity's, a bottle's regeneration) is on our hero. 2: our max mana, in `charges`. |
+| `a` | int16 | kind 0: slot 0-8 (0-5 inventory, 6-8 backpack). kind 1: the item id. |
+| `s0 s1` | int16 | Span of steps |
+| `item` | int16 | Item id (0 unknown) |
+| `charges` | uint16 | kind 0: charges. kind 2: max mana. |
+| `cd10` | int16 | kind 0: cooldown left at `s0` in 0.1 s, counting down one per step |
+
+A span starts at the first step whose frame shows the change.
+
+### item_labels.parquet
+
+One row per item use by our hero.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | int16 | The click's step |
+| `slot` | int8 | Inventory slot (0-5) |
+| `item` | int16 | Item id |
+
+A use is kept only when the item's own state confirms it within 3 s of the click: a charge fewer, a cooldown starting,
+or the item gone from its slot (not moved to another slot). Of several clicks before one change, the last is the
+label.
+
+### kills.parquet (V6)
+
+Each lane-creep death in the episode, from the lane file's `k` lines. A death whose creep was not found (`ent` -1) is
+left out.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | int16 | The last step before the death. The creep is still in that step's rows. |
+| `ent` | int32 | The creep's entity index |
+| `own` | int8 | 1: our side's creep |
+| `who` | int8 | The killer: 1 our hero, 2 theirs, 0 not a hero |
+| `deny` | int8 | 1: the killer's team is the creep's |
+| `rclick` | int8 | 1: a right-click, not a spell |
+
+Our last hit is `who == 1 and deny == 0`; our deny is `who == 1 and deny == 1`.
+
+### vecs.parquet
+
+Our vector-targeted casts with their second point: see [vector-casts.md](vector-casts.md).
+
+## 7. episodes.json, flags, skipped_games.json, vocab.json
+
+### episodes.json
+
+A JSON list, one record per episode, in `ep` order:
+
+| field | meaning |
+|---|---|
+| `ep` | Episode index |
+| `lane` | Episode id, `"<match>@<stored start, 6 decimals>:<hero>"` |
+| `match` | Match id (the game id) |
+| `steps` | Number of steps |
+| `pov` | `"rad"` or `"dire"` |
+| `hero`, `them` | Our hero and theirs, class names without `CDOTA_Unit_Hero_` |
+| `split`, `fold` | `"train"` with fold 0-3, or `"test"` with fold -1, from the sha1 of the match id |
+| `true_start_s`, `offset_s`, `clock_basis` | Step 0 in true game time (0), the shift from the stored frame time to true time, and its basis (`"first_frame"`) |
+| `seed`, `order_dt`, `source` | Constant bookkeeping fields: 0, 0.0, `"heroes"` |
+
+### flags
+
+A text file of the build's settings: the base line, a `v6:` line, and a `clean:` line with the active rules and their
+counts.
+
+### skipped_games.json
+
+The games left out, by reason, over both splits: `{"excluded": n, "clock": n, "horn_origin": n}` (only the reasons
+that occurred). The same file is written into `train/` and `test/`.
+
+### vocab.json
+
+The hash of the dotabc vocabularies the ids were written with:
+`{"hash", "ab", "items", "mods", "files"}`, where `ab`, `items` and `mods` are the list sizes and `files` names the
+dotabc vocabulary files. The conversion refuses a directory whose hash is missing or differs from the installed
+dotabc's, because the ids would point at other names. dotabc's loader checks the hash again in `meta.json`.
+
+## 8. The conversion shard
+
+`python -m dotaparse.convert shard` (or `convert`, or `merge`) writes a conversion directory. Its format is specified
+in dotabc's [docs/spec.md](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/spec.md); this section only lists
+which module writes what.
+
+| file | written by | content |
+|---|---|---|
+| `{t}.{s}.bin`, `{t}.cnt.npy` | `convert` (encoder), layout in `traj` / `whole` | The track streams of the tables `u m a g h`, and their per-block counts ([spec section 4](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/spec.md#4-the-track-streams)) |
+| `small_lane.npz`, `small_world.npz` | `convert` | Per-game labels, validity and token counts, one file per frame (`whole.SMALL`) |
+| `blocks.npy`, `fi.npy` | `convert` | Per game: its block range, and its source directory index |
+| `episodes.json` | `convert` | The built directories' records, concatenated, `ep` renumbered |
+| `meta.json` | `convert`, `traj.input_meta`, `whole.whole_meta`, `convert.episode_meta` | Settings, stream shapes, counts, `dirs`, `ep_meta` |
+| `items.parquet`, `item_labels.parquet`, `kills.parquet`, `vecs.parquet` | `traj.finish` | The built tables, concatenated when every directory has them, `ep` renumbered |
+| `attacks.parquet` | `attacks merge` | Who attacks whom ([attacks.md](attacks.md)) |
+| `dirs.txt` | `convert shard` | The source directories, relative to the extraction root |
+| `done` | `convert` | `ok`: a finished conversion |
+| `empty` | `convert shard` | Marks a shard with no games |
+
+What goes into the streams:
+
+- **u: units.** The unit columns from `kind` to `bdp` and the V6 columns (41), keyed by `ent`. `tgt` is not stored.
+- **m: modifiers.** `rem st`, keyed by the unit's track and `mod`.
+- **a: abilities.** The 11 state columns, keyed by `who` and `slot`.
+- **g: globals.** The ground, raze and V6 ground columns (71).
+- **h: standing order.** In both frames (8 columns): the previous label's type, its move cell from this step's hero,
+  the steps since it changed, the attack target. It is stored per step rather than derived by the reader.
+
+The rest of the model's inputs (slots, hero-relative features, deltas, modifier and ability tokens) are derived by
+dotabc. The conversion stores every modifier name and no static KV values: dotabc applies the modifier subset and the
+per-build KV values at load time.
+
+### meta.json
+
+| field | meaning |
+|---|---|
+| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `history` (`"events"`), `self_mask`, `mod_keep` (null), `mod_kinds`, `mod_kind_md5`, `kv_md5` (null), `kv_device`, `a_cols`, `RNGB`, `HLVL`, `THEM_R`, `STEP_COUNTS`, `src_md5`, `v6`, `whole_md5` |
+| `T`, `Tg`, `E`, `G`, `pmax`, `files`, `bytes` | Block length (301), the longest game, blocks, games, the most unit rows in a step (rounded up to 8), stream file shapes, total stream bytes |
+| `dirs` | The source directories, indexed by `fi.npy` |
+| `ep_meta` | `{"cols": ["match", "build", "kvs"], "rows": [...]}`, one row per game: the server build and its static KV set (`A` or `B`, `dotaparse.convert.KVS`) |
+
+`input.src_md5` (the md5s of `expand.py`, `tokens.py`, `consts.py` and `traj.py`) and `input.whole_md5` (the md5 of
+`whole.py`) identify this package's sources. They are informational: dotabc does not check them. The merge does
+require every shard to have the same `input` apart from `episodes_md5`, so shards converted by different code do not
+merge.
+
+dotabc's checks on `input` are in
+[spec section 8.3](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/spec.md#83-input-checks-datacheck_input).

@@ -1,0 +1,1054 @@
+{
+ "creep": {
+  "m": {
+   "armor": 2.0,
+   "bat": 1.0,
+   "point": 0.467,
+   "proj": 0.0,
+   "range": 100.0,
+   "ranged": false
+  },
+  "r": {
+   "armor": 0.0,
+   "bat": 1.0,
+   "point": 0.5,
+   "proj": 900.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "s": {
+   "armor": 0.0,
+   "bat": 3.0,
+   "point": 0.7,
+   "proj": 1100.0,
+   "range": 690.0,
+   "ranged": true
+  }
+ },
+ "hero": {
+  "abaddon": {
+   "armor": -1.0,
+   "bat": 1.5,
+   "point": 0.56,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "abyssal_underlord": {
+   "armor": 3.0,
+   "bat": 1.7,
+   "point": 0.45,
+   "proj": 0.0,
+   "range": 200.0,
+   "ranged": false
+  },
+  "alchemist": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "ancient_apparition": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.45,
+   "proj": 1250.0,
+   "range": 675.0,
+   "ranged": true
+  },
+  "antimage": {
+   "armor": 2.0,
+   "bat": 1.4,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "arc_warden": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 625.0,
+   "ranged": true
+  },
+  "axe": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "bane": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 425.0,
+   "ranged": true
+  },
+  "batrider": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 400.0,
+   "ranged": true
+  },
+  "beastmaster": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "bloodseeker": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.43,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "bounty_hunter": {
+   "armor": 5.0,
+   "bat": 1.5,
+   "point": 0.59,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "brewmaster": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "bristleback": {
+   "armor": 1.0,
+   "bat": 1.8,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "broodmother": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 175.0,
+   "ranged": false
+  },
+  "centaur": {
+   "armor": -2.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "chaos_knight": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "chen": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 1100.0,
+   "range": 650.0,
+   "ranged": true
+  },
+  "clinkz": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "crystal_maiden": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.45,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "dark_seer": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.59,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "dark_willow": {
+   "armor": 0.0,
+   "bat": 1.5,
+   "point": 0.3,
+   "proj": 1200.0,
+   "range": 475.0,
+   "ranged": true
+  },
+  "dawnbreaker": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.46,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "dazzle": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 1200.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "death_prophet": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 1000.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "disruptor": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 1200.0,
+   "range": 625.0,
+   "ranged": true
+  },
+  "doom_bringer": {
+   "armor": 1.0,
+   "bat": 1.9,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 175.0,
+   "ranged": false
+  },
+  "dragon_knight": {
+   "armor": 0.0,
+   "bat": 1.6,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "drow_ranger": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 1250.0,
+   "range": 625.0,
+   "ranged": true
+  },
+  "earth_spirit": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "earthshaker": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.467,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "elder_titan": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "ember_spirit": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "enchantress": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "enigma": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 900.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "faceless_void": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "furion": {
+   "armor": 0.0,
+   "bat": 1.5,
+   "point": 0.4,
+   "proj": 1125.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "grimstroke": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "gyrocopter": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.2,
+   "proj": 3000.0,
+   "range": 365.0,
+   "ranged": true
+  },
+  "hoodwink": {
+   "armor": 0.0,
+   "bat": 2.0,
+   "point": 0.4,
+   "proj": 1800.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "huskar": {
+   "armor": 1.0,
+   "bat": 1.6,
+   "point": 0.3,
+   "proj": 1400.0,
+   "range": 400.0,
+   "ranged": true
+  },
+  "invoker": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "jakiro": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 1100.0,
+   "range": 400.0,
+   "ranged": true
+  },
+  "juggernaut": {
+   "armor": 0.0,
+   "bat": 1.4,
+   "point": 0.33,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "keeper_of_the_light": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "kez": {
+   "armor": 1.0,
+   "bat": 1.9,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 225.0,
+   "ranged": false
+  },
+  "kunkka": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "largo": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "legion_commander": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.46,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "leshrac": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 900.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "lich": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.46,
+   "proj": 900.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "life_stealer": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.39,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "lina": {
+   "armor": 0.0,
+   "bat": 1.6,
+   "point": 0.65,
+   "proj": 1000.0,
+   "range": 670.0,
+   "ranged": true
+  },
+  "lion": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.43,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "lone_druid": {
+   "armor": 0.0,
+   "bat": 1.6,
+   "point": 0.33,
+   "proj": 1125.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "luna": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 900.0,
+   "range": 330.0,
+   "ranged": true
+  },
+  "lycan": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.55,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "magnataur": {
+   "armor": 1.0,
+   "bat": 1.8,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 200.0,
+   "ranged": false
+  },
+  "marci": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "mars": {
+   "armor": 0.0,
+   "bat": 1.8,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 250.0,
+   "ranged": false
+  },
+  "medusa": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 1200.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "meepo": {
+   "armor": 3.0,
+   "bat": 1.7,
+   "point": 0.38,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "mirana": {
+   "armor": -2.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 900.0,
+   "range": 630.0,
+   "ranged": true
+  },
+  "monkey_king": {
+   "armor": 1.0,
+   "bat": 1.6,
+   "point": 0.45,
+   "proj": 0.0,
+   "range": 300.0,
+   "ranged": false
+  },
+  "morphling": {
+   "armor": -1.0,
+   "bat": 1.5,
+   "point": 0.5,
+   "proj": 1300.0,
+   "range": 350.0,
+   "ranged": true
+  },
+  "muerta": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 3000.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "naga_siren": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "necrolyte": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 1200.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "nevermore": {
+   "armor": 0.0,
+   "bat": 1.6,
+   "point": 0.5,
+   "proj": 1200.0,
+   "range": 525.0,
+   "ranged": true
+  },
+  "night_stalker": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.55,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "nyx_assassin": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.46,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "obsidian_destroyer": {
+   "armor": 0.0,
+   "bat": 1.9,
+   "point": 0.46,
+   "proj": 900.0,
+   "range": 450.0,
+   "ranged": true
+  },
+  "ogre_magi": {
+   "armor": 4.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "omniknight": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.433,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "oracle": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 625.0,
+   "ranged": true
+  },
+  "pangolier": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.33,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "phantom_assassin": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "phantom_lancer": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 225.0,
+   "ranged": false
+  },
+  "phoenix": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 1100.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "primal_beast": {
+   "armor": 2.0,
+   "bat": 1.8,
+   "point": 0.6,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "puck": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 900.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "pudge": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 175.0,
+   "ranged": false
+  },
+  "pugna": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 900.0,
+   "range": 630.0,
+   "ranged": true
+  },
+  "queenofpain": {
+   "armor": 0.0,
+   "bat": 1.5,
+   "point": 0.56,
+   "proj": 1500.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "rattletrap": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.33,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "razor": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 2000.0,
+   "range": 475.0,
+   "ranged": true
+  },
+  "riki": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "ringmaster": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 1200.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "rubick": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 1125.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "sand_king": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.53,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "shadow_demon": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 900.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "shadow_shaman": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 400.0,
+   "ranged": true
+  },
+  "shredder": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.36,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "silencer": {
+   "armor": 0.0,
+   "bat": 1.6,
+   "point": 0.5,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "skeleton_king": {
+   "armor": 0.0,
+   "bat": 1.8,
+   "point": 0.56,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "skywrath_mage": {
+   "armor": -2.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 1000.0,
+   "range": 625.0,
+   "ranged": true
+  },
+  "slardar": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.36,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "slark": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "snapfire": {
+   "armor": 1.0,
+   "bat": 1.8,
+   "point": 0.35,
+   "proj": 1800.0,
+   "range": 400.0,
+   "ranged": true
+  },
+  "sniper": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.17,
+   "proj": 3000.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "spectre": {
+   "armor": 0.0,
+   "bat": 1.8,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "spirit_breaker": {
+   "armor": 1.0,
+   "bat": 1.9,
+   "point": 0.6,
+   "proj": 0.0,
+   "range": 170.0,
+   "ranged": false
+  },
+  "storm_spirit": {
+   "armor": 1.0,
+   "bat": 1.6,
+   "point": 0.5,
+   "proj": 1100.0,
+   "range": 480.0,
+   "ranged": true
+  },
+  "sven": {
+   "armor": 0.0,
+   "bat": 1.9,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "target_dummy": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 900.0,
+   "range": 700.0,
+   "ranged": true
+  },
+  "techies": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.5,
+   "proj": 900.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "templar_assassin": {
+   "armor": 0.0,
+   "bat": 1.6,
+   "point": 0.3,
+   "proj": 1000.0,
+   "range": 250.0,
+   "ranged": true
+  },
+  "terrorblade": {
+   "armor": 6.0,
+   "bat": 1.5,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "tidehunter": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.6,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "tinker": {
+   "armor": 2.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 900.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "tiny": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "treant": {
+   "armor": 1.0,
+   "bat": 1.9,
+   "point": 0.6,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "troll_warlord": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 1200.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "tusk": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.36,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "undying": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "ursa": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 0.0,
+   "range": 150.0,
+   "ranged": false
+  },
+  "vengefulspirit": {
+   "armor": 0.0,
+   "bat": 1.5,
+   "point": 0.33,
+   "proj": 1500.0,
+   "range": 400.0,
+   "ranged": true
+  },
+  "venomancer": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 900.0,
+   "range": 450.0,
+   "ranged": true
+  },
+  "viper": {
+   "armor": -2.0,
+   "bat": 1.7,
+   "point": 0.33,
+   "proj": 1200.0,
+   "range": 575.0,
+   "ranged": true
+  },
+  "visage": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 1400.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "void_spirit": {
+   "armor": -1.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 0.0,
+   "range": 200.0,
+   "ranged": false
+  },
+  "warlock": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 1200.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "weaver": {
+   "armor": 1.0,
+   "bat": 1.8,
+   "point": 0.55,
+   "proj": 900.0,
+   "range": 425.0,
+   "ranged": true
+  },
+  "windrunner": {
+   "armor": 0.0,
+   "bat": 1.5,
+   "point": 0.4,
+   "proj": 1250.0,
+   "range": 600.0,
+   "ranged": true
+  },
+  "winter_wyvern": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.25,
+   "proj": 700.0,
+   "range": 450.0,
+   "ranged": true
+  },
+  "wisp": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.3,
+   "proj": 1200.0,
+   "range": 500.0,
+   "ranged": true
+  },
+  "witch_doctor": {
+   "armor": 0.0,
+   "bat": 1.7,
+   "point": 0.4,
+   "proj": 1200.0,
+   "range": 550.0,
+   "ranged": true
+  },
+  "zuus": {
+   "armor": 1.0,
+   "bat": 1.7,
+   "point": 0.35,
+   "proj": 1100.0,
+   "range": 380.0,
+   "ranged": true
+  }
+ }
+}

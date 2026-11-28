@@ -1,0 +1,69 @@
+"""The parser driver's header and lane-file checks, and the fog-table packer, on synthetic files."""
+import importlib.util
+import json
+from pathlib import Path
+
+import numpy as np
+
+from dotaparse.parse import dem_build, lane_ok
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _varint(n: int) -> bytes:
+    out = b""
+    while True:
+        b, n = n & 0x7f, n >> 7
+        out += bytes([b | (0x80 if n else 0)])
+        if not n:
+            return out
+
+
+def test_dem_build(tmp_path):
+    body = b"\x0a\x04x\x12\x00game/dota_v6997/dota\x00"  # a header message naming the game directory
+    p = tmp_path / "a.dem"
+    p.write_bytes(b"PBDEMS2\0" + bytes(8) + _varint(1) + _varint(0) + _varint(len(body)) + body)
+    assert dem_build(p) == 6997
+    p.write_bytes(b"PBDEMS2\0" + bytes(8) + _varint(7) + _varint(0) + _varint(len(body)) + body)
+    assert dem_build(p) is None  # not a file header message
+    p.write_bytes(b"HL2DEMO\0" + bytes(64))
+    assert dem_build(p) is None
+
+
+def test_lane_ok(tmp_path):
+    hero = ''.join(f'{{"k":"hero","ent":{i},"class":"CDOTA_Unit_Hero_Axe","team":2,"player":{i}}}\n' for i in range(10))
+    f = lambda t: f'{{"k":"f","t":{t:.3f},"h":[]}}\n'
+    p = tmp_path / "g.jsonl"
+    p.write_text(hero + f(-1) + f(0) + f(0.033))
+    assert lane_ok(p) == (True, True)
+    p.write_text(hero[: hero.index("\n") + 1] + f(1) + f(0.5))
+    assert lane_ok(p) == (False, False)
+
+
+def test_fow_pack(tmp_path):
+    spec = importlib.util.spec_from_file_location("fow_pack", ROOT / "scripts/fow_pack.py")
+    fp = importlib.util.module_from_spec(spec); spec.loader.exec_module(fp)
+    rng = np.random.default_rng(0)
+    rng.integers(0, 256, 296 * 296, dtype=np.uint8).tofile(tmp_path / "blocker_grid.bin")
+    (tmp_path / "tree_bit_to_cell.json").write_text(json.dumps([{"bit": 0, "gx": 3, "gy": 4}, {"bit": 1, "gx": 5, "gy": 6}]))
+    rec = np.zeros(fp.SIDE * fp.SIDE, fp.REC)
+    for f in ("ang", "a0", "a1", "b0", "b1"):
+        rec[f] = rng.integers(-1, 50, len(rec))
+    rec["base"] = rng.random(len(rec)); rec["baseb"] = rng.random(len(rec))
+    rec.tofile(tmp_path / "fow_precomputed_cells.bin")
+    ang = rng.random(50); ang.tofile(tmp_path / "fow_angle_lut.bin")
+    out = tmp_path / "fow.bin"
+    fp.main(tmp_path, out)
+    b = out.read_bytes()
+    assert b[:4] == b"FOW1"
+    n, crop, nt, na = np.frombuffer(b[4:20], "<i4")
+    assert (n, crop, nt) == (296, fp.CROP, 2)
+    o = 20 + n * n + nt * 12
+    angles = np.frombuffer(b[o:o + na * 8], "<f8")
+    recs = np.frombuffer(b[o + na * 8:], "<i4").reshape(-1, 7)
+    assert len(recs) == (2 * crop + 1) ** 2
+    # the centre record's angle index points at the same angle as before the renumbering
+    c = rec.reshape(fp.SIDE, fp.SIDE)[fp.CENTER, fp.CENTER]
+    r = recs[crop * (2 * crop + 1) + crop]
+    assert (r[0] < 0 and c["ang"] < 0) or angles[r[0]] == ang[c["ang"]]
+    assert recs[:, 5].view("<f4")[crop * (2 * crop + 1) + crop] == c["base"]

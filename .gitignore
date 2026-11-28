@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+uv.lock
+parser/target/
+# inputs and outputs that must never be committed: game-derived tables, replays, parses
+*.dem
+*.dem.bz2
+*.dem.zst
+*.bin
+*.parse.tar
+inputs/
+.ruff_cache/
+.pytest_cache/

@@ -1,0 +1,308 @@
+"""Who attacks whom: every unit's attack target over time, for the games of a conversion.
+
+The labels come from the games' raw lane files (ID.jsonl[.zst]: the f frame, hero, a animation, b blood impact,
+p projectile and d combat-log lines) and the conversion's episodes.json (each game's start and steps). The output,
+attacks.parquet, has one row per attack (ep, s0, s1, att, tgt, how): attacker ent att is attacking tgt on the episode's
+steps s0 .. s1 - 1, from the attack's start (the wind-up) until its next attack starts or ATTACK_HOLD s after the
+start, whichever comes first. how says which rule found it (dotabc's docs/spec.md, "attacks.parquet"):
+
+  0 melee       The combat log has no creep-on-creep hits, so each blood impact (b: the unit hit, its tick, the direction
+                the hit came from) on a tracked unit is explained by an attack landing (a line: start + cp / rate) at
+                offset -2..+2 ticks, by an enemy melee creep or a hero within MELEE_R of it, in the hit's direction
+                (cos < -0.8); a hero only if the combat log has a hero's right-click hit then. The match is one-to-one
+                (an attack lands once), greedy by cost: offset class (0 ticks 0, +2 1, else 3) + distance / 1000 (+1
+                beyond MELEE_REACH). On a 4-game sample 97-99% of the melee-type impacts matched with no close ties; the
+                rest were heroes and summons the frames do not track. Impacts with no melee candidate are ranged hits
+                (their projectile gives the pair).
+  1 projectile  A p line (an attack projectile) gives src -> tgt exactly; the attack starts at the src's attack
+                animation (a line) whose landing is within 2 ticks of the launch, else at the launch.
+  2 tower       The frames' tower rows carry the networked attack target (tw[5]); a span per held target.
+  3 front       A melee creep swing left unmatched (impacts are one per target and tick, and some hits have none: ~45%
+                of swings): the nearest enemy unit in front of it (within FRONT_DEG of its yaw, FRONT_R). On the matched
+                swings this rule names their target 93-97% of the time.
+
+    python -m dotaparse.attacks games EPISODES.json LANE_DIR PART.parquet      one part's games -> PART.parquet
+    python -m dotaparse.attacks merge EPISODES.json OUT.parquet PART.parquet ...   the parts -> attacks.parquet
+    python -m dotaparse.attacks stats LANE_FILE                                one game's match counts
+"""
+from __future__ import annotations
+
+import bisect
+import json
+import math
+import subprocess
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+from dotaparse import build
+
+
+class _Frames:
+    """The part of an obs.Demo that build.align_step reads: frames (t only) and frame_index.
+
+    Args:
+        times: the lane file's frame times (s), ascending.
+    """
+
+    def __init__(self, times: list[float]):
+        self.times = times; self.frames = [{"t": t} for t in times]
+
+    def frame_index(self, t: float) -> int:
+        """The first frame at or after t (1 ms tolerance), else the last frame (obs.Demo.frame_index's rule)."""
+        return min(bisect.bisect_left(self.times, t - 1e-3), len(self.frames) - 1)
+
+
+COLS = ("ep", "s0", "s1", "att", "tgt", "how")  # attacks.parquet's columns
+ATTACK_ACTS = (1503, 1504, 1505)
+TICK = 1 / 30
+ATTACK_HOLD = 1.5   # s: an attack's target held at most this long after its start
+MELEE_R, MELEE_REACH = 350.0, 150.0
+FRONT_DEG, FRONT_R = 40.0, 300.0     # the front rule (how 3)
+HERO_PREFIX = "npc_dota_hero_"
+
+
+def read_lane(p: Path) -> dict:
+    """Read the lines of one game's raw lane file that the rules use.
+
+    Args:
+        p: ID.jsonl, or ID.jsonl.zst (decompressed with the zstd command).
+
+    Returns:
+        {"f": frames, "hero": {ent: hero record}, "a": attack-activity animations, "b": blood impacts, "p": attack
+        projectiles, "d": hero right-click damage lines}, each a list of the parsed JSON records in file order.
+    """
+    raw = subprocess.run(["zstd", "-dc", str(p)], capture_output=True, check=True).stdout if p.suffix == ".zst" else p.read_bytes()
+    L = {"f": [], "hero": {}, "a": [], "b": [], "p": [], "d": []}
+    for l in raw.splitlines():
+        k = l[6:9]
+        if k == b'f",':
+            L["f"].append(json.loads(l))
+        elif k == b'a",':
+            r = json.loads(l)
+            if r["act"] in ATTACK_ACTS: L["a"].append(r)
+        elif k == b'b",':
+            L["b"].append(json.loads(l))
+        elif k == b'p",':
+            r = json.loads(l)
+            if r.get("atk"): L["p"].append(r)
+        elif k == b'd",':
+            r = json.loads(l)
+            if r.get("type") == "DAMAGE" and r.get("inf") == "dota_unknown" and r["att"].startswith(HERO_PREFIX): L["d"].append(r)
+        elif l[:11] == b'{"k":"hero"':
+            r = json.loads(l); L["hero"][r["ent"]] = r
+    return L
+
+
+def attacks(L: dict) -> tuple[list[tuple], dict]:
+    """Apply the four rules to one game.
+
+    Args:
+        L: read_lane's dict.
+
+    Returns:
+        (attacks, stats): attacks a list of (t_start, t_end, att, tgt, how) in game seconds (a tower span is
+        (t_from, t_to, att, tgt, 2)); stats {description: count} of the matching.
+    """
+    F = L["f"]; ft = [f["t"] for f in F]; hteam = {e: h["team"] for e, h in L["hero"].items()}
+    def frame_before(t): return F[max(bisect.bisect_right(ft, t + 1e-4) - 1, 0)]
+    def units(f):  # ent -> (kind, team, x, y)
+        U = {c[0]: ("creep_" + c[2], c[1], c[3], c[4]) for c in f.get("c", [])}
+        for h in f.get("h", []): U[h[0]] = ("hero", hteam.get(h[0]), h[1], h[2])
+        for w in f.get("tw", []): U[w[0]] = ("tower", w[1], w[2], w[3])
+        return U
+    A = sorted(L["a"], key=lambda a: a["t"])
+    a_start = np.array([a["t"] for a in A]); a_land = np.array([a["t"] + a["cp"] / max(a["rate"], 1e-3) for a in A]); a_ent = np.array([a["e"] for a in A], np.int64)
+    by_ent = defaultdict(list)
+    for i, a in enumerate(A): by_ent[a["e"]].append(i)
+    lo = np.argsort(a_land); land_s = a_land[lo]
+    hero_hit_ticks = {round(d["t"] * 30) for d in L["d"]}
+    out, st = [], defaultdict(int)
+    def end_of(i_or_ent, t0):  # the next attack start of that attacker after t0, capped
+        e = i_or_ent; nx = [a_start[j] for j in by_ent.get(e, []) if a_start[j] > t0 + 1e-3]
+        return min([t0 + ATTACK_HOLD] + nx[:1])
+    # projectiles
+    for p in L["p"]:
+        js = [j for j in by_ent.get(p["src"], []) if abs(a_land[j] - p["t"]) <= 2 * TICK + 1e-3]
+        t0 = a_start[js[-1]] if js else p["t"]; st["projectile, start from its animation" if js else "projectile, start at the launch"] += 1
+        out.append((t0, end_of(p["src"], t0), p["src"], p["tgt"], 1))
+    # melee: candidates per impact, then the greedy one-to-one assignment
+    imp = []
+    for b in L["b"]:
+        f = frame_before(b["t"]); U = units(f); T = U.get(b["e"])
+        if T is None: continue
+        j0, j1 = np.searchsorted(land_s, b["t"] - 2 * TICK - 1e-3), np.searchsorted(land_s, b["t"] + 2 * TICK + 1e-3)
+        cs = {}
+        for jj in range(j0, j1):
+            j = int(lo[jj]); e = int(a_ent[j]); c = U.get(e)
+            if c is None or e == b["e"] or c[0] not in ("creep_m", "hero") or (c[1] is not None and c[1] == T[1]): continue
+            dx, dy = c[2] - T[2], c[3] - T[3]; r = math.hypot(dx, dy) or 1.0
+            if r > MELEE_R or (dx * b["nx"] + dy * b["ny"]) / r >= -0.8: continue
+            if c[0] == "hero" and not any(round(b["t"] * 30) + d in hero_hit_ticks for d in range(-2, 3)): continue
+            off = round((b["t"] - a_land[j]) * 30)
+            cs[j] = (0 if off == 0 else 1 if off == 2 else 3) + r / 1000 + (1 if r > MELEE_REACH else 0)
+        imp.append((b, cs))
+    pairs = sorted((c, i, j) for i, (_, cs) in enumerate(imp) for j, c in cs.items())
+    ai, aj = {}, set()
+    for c, i, j in pairs:
+        if i in ai or j in aj: continue
+        ai[i] = j; aj.add(j)
+    for i, j in ai.items():
+        b = imp[i][0]; t0 = float(a_start[j]); out.append((t0, end_of(int(a_ent[j]), t0), int(a_ent[j]), b["e"], 0))
+    # melee creep swings with no impact matched (no blood impact for every hit: one per target and tick, some none): the
+    # nearest enemy unit in front (<= FRONT_DEG, <= FRONT_R)
+    mel = {}
+    for f in F:
+        for c in f.get("c", []):
+            if c[2] == "m": mel[c[0]] = True
+    got = {(round(float(a_start[j]), 4), int(a_ent[j])) for j in ai.values()}; nf = 0
+    for j in range(len(A)):
+        e = int(a_ent[j])
+        if e not in mel or (round(float(a_start[j]), 4), e) in got: continue
+        U = units(frame_before(float(a_start[j]))); me = U.get(e)
+        if me is None: continue
+        yaw = next((c[8] for c in frame_before(float(a_start[j])).get("c", []) if c[0] == e), None)
+        best = None
+        for o, u in U.items():
+            if o == e or u[1] == me[1]: continue
+            r = math.hypot(u[2] - me[2], u[3] - me[3]); da = abs((math.degrees(math.atan2(u[3] - me[3], u[2] - me[2])) - yaw + 180) % 360 - 180)
+            if r < FRONT_R and da < FRONT_DEG and (best is None or r < best[0]): best = (r, o)
+        if best is not None:
+            t0 = float(a_start[j]); out.append((t0, end_of(e, t0), e, best[1], 3)); nf += 1
+    st["melee swings filled by the front rule"] = nf
+    st["impacts on frame units"] = len(imp); st["impacts matched to a melee attack"] = len(ai)
+    st["impacts with no melee candidate (ranged hits)"] = sum(1 for _, cs in imp if not cs)
+    st["impacts with candidates, unmatched"] = sum(1 for i, (_, cs) in enumerate(imp) if cs and i not in ai)
+    # towers: constant networked targets over frames
+    cur = {}
+    for f in F + [{"t": F[-1]["t"] + 0.1, "tw": []}]:  # (the spans still open at the end: closed after the last frame)
+        seen = set()
+        for w in f.get("tw", []):
+            e, tg = w[0], w[5]; seen.add(e)
+            if e in cur and cur[e][1] != tg:
+                if cur[e][1] >= 0: out.append((cur[e][0], f["t"], e, cur[e][1], 2))
+                cur[e] = (f["t"], tg)
+            elif e not in cur:
+                cur[e] = (f["t"], tg)
+        for e in [e for e in cur if e not in seen]:
+            if cur[e][1] >= 0: out.append((cur[e][0], f["t"], e, cur[e][1], 2))
+            del cur[e]
+    st["tower spans"] = sum(1 for x in out if x[4] == 2)
+    # the label-level count: an unmatched impact usually lands on a target another swing already labels (two attackers,
+    # one impact per target and tick); only the impacts whose target has no span over that time lose a label
+    cov = {}
+    for t0, t1, _, tg, _ in out: cov.setdefault(tg, []).append((t0, t1))
+    st["impacts with candidates, unmatched, target unlabelled"] = sum(
+        1 for i, (b, cs) in enumerate(imp) if cs and i not in ai
+        and not any(t0 - 1e-3 <= b["t"] <= t1 + 1e-3 for t0, t1 in cov.get(b["e"], ())))
+    return out, dict(st)
+
+
+def game_rows(ep: int, e: dict, L: dict, att: list[tuple]) -> list[tuple]:
+    """One episode's attacks.parquet rows: the game's attacks cut to the episode's steps.
+
+    Args:
+        ep: the episode index (episodes.json "ep").
+        e: its episodes.json record (uses offset_s, steps, match).
+        L: the game's read_lane dict.
+        att: attacks(L)'s attacks.
+
+    Returns:
+        (ep, s0, s1, att, tgt, how) rows with s1 > s0 inside [0, steps).
+
+    Raises:
+        ValueError: the lane file's first frame is not at -offset_s (a different parse from the one the build used).
+    """
+    times = [f["t"] for f in L["f"]]
+    if abs(times[0] + e["offset_s"]) > 1e-6:
+        raise ValueError(f"ep {ep} {e['match']}: first frame {times[0]} is not -offset_s {e['offset_s']} (another parse than the build's)")
+    fr = _Frames(times); start = -e["offset_s"]; n = e["steps"]; out = []
+    first = lambda t: (build.align_step(fr, start, t) if t > start else -1)
+    for t0, t1, a, g, how in att:
+        s0 = first(t0); s0 = 0 if s0 is None else s0 + 1  # the first step whose frame is at or after the start
+        s1 = first(t1); s1 = 0 if s1 is None else s1 + 1
+        s0, s1 = max(s0, 0), min(s1, n)
+        if s1 > s0 and a >= 0 and g >= 0:
+            out.append((ep, s0, s1, a, g, how))
+    return out
+
+
+def _write(path, rows: list[tuple]) -> None:
+    """Write rows as attacks.parquet (zstd)."""
+    import pyarrow as pa, pyarrow.parquet as pq
+    sch = pa.schema([("ep", pa.int32()), ("s0", pa.int16()), ("s1", pa.int16()), ("att", pa.int32()), ("tgt", pa.int32()), ("how", pa.int8())])
+    cols = list(zip(*rows)) if rows else [[] for _ in COLS]
+    pq.write_table(pa.table({f.name: pa.array(c, f.type) for f, c in zip(sch, cols)}, schema=sch), path, compression="zstd")
+
+
+def games(episodes: str, lane_dir: str, out: str) -> None:
+    """The attacks of every game of episodes.json that has a lane file in lane_dir.
+
+    Writes out (attacks.parquet's rows of those games) and out's .done.npy (the episodes done, int64), and prints a
+    summary line "attacks games: ...; {stats}".
+
+    Args:
+        episodes: a conversion's episodes.json.
+        lane_dir: the directory of the raw lane files (ID.jsonl or ID.jsonl.zst).
+        out: the part's parquet path.
+    """
+    E = json.loads(Path(episodes).read_text()); by = {}
+    for i, e in enumerate(E):
+        by.setdefault(str(e["match"]), []).append(i)
+    rows, done, d = [], [], Path(lane_dir); tot = defaultdict(int)
+    for m, eps in sorted(by.items()):
+        p = next((q for q in (d / f"{m}.jsonl.zst", d / f"{m}.jsonl") if q.exists()), None)
+        if p is None:
+            continue
+        L = read_lane(p); att, st = attacks(L)
+        for k, v in st.items(): tot[k] += v
+        for i in eps:
+            rows += game_rows(int(E[i]["ep"]), E[i], L, att); done.append(int(E[i]["ep"]))
+    _write(out, rows); np.save(Path(out).with_suffix(".done.npy"), np.asarray(sorted(done), np.int64))
+    print(f"attacks games: {len(done)} games, {len(rows)} attacks -> {out}; {dict(tot)}", flush=True)
+
+
+def merge(episodes: str, out: str, parts: list[str]) -> None:
+    """Merge games() parts into one attacks.parquet, sorted by (ep, s0).
+
+    Args:
+        episodes: the conversion's episodes.json.
+        out: the output parquet.
+        parts: the part parquets (each with its .done.npy).
+
+    Raises:
+        ValueError: a game is in more than one part, or a game of episodes.json is in none.
+    """
+    import pyarrow as pa, pyarrow.parquet as pq
+    E = json.loads(Path(episodes).read_text())
+    done = np.concatenate([np.load(Path(p).with_suffix(".done.npy")) for p in parts]) if parts else np.zeros(0, np.int64)
+    want = np.asarray(sorted(int(e["ep"]) for e in E), np.int64)
+    if len(done) != len(np.unique(done)):
+        raise ValueError(f"merge: {len(done) - len(np.unique(done))} games in more than one part")
+    if not np.array_equal(np.sort(done), want):
+        miss = np.setdiff1d(want, done)
+        raise ValueError(f"merge: {len(miss)} of {len(want)} games without attacks (first eps {miss[:5].tolist()})")
+    t = pa.concat_tables([pq.read_table(p) for p in parts])
+    t = t.take(np.lexsort((t["s0"].to_numpy(), t["ep"].to_numpy())))
+    pq.write_table(t, out, compression="zstd")
+    print(f"attacks merge: {len(parts)} parts, {len(want)} games, {t.num_rows} attacks -> {out}", flush=True)
+
+
+def main(argv: list[str]) -> int:
+    """The command line (see the module docstring)."""
+    if argv[0] == "games":
+        games(*argv[1:4])
+    elif argv[0] == "merge":
+        merge(argv[1], argv[2], argv[3:])
+    elif argv[0] == "stats":
+        att, st = attacks(read_lane(Path(argv[1])))
+        print(json.dumps(st), "| attacks by how:", {h: sum(1 for x in att if x[4] == h) for h in (0, 1, 2, 3)})
+    else:
+        raise SystemExit(__doc__)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
