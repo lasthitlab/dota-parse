@@ -15,7 +15,7 @@ Contents
 2. [units.parquet](#2-unitsparquet)
 3. [steps.parquet](#3-stepsparquet)
 4. [ground.parquet](#4-groundparquet)
-5. [abil.parquet, casts.parquet, mods.parquet](#5-abilparquet-castsparquet-modsparquet)
+5. [abil.parquet, casts.parquet, mods.parquet, mods_inst.parquet](#5-abilparquet-castsparquet-modsparquet)
 6. [items, item_labels, kills, vecs, clicks, labels_all](#6-items-item_labels-kills-vecs)
 7. [episodes.json, flags, skipped_games.json, vocab.json](#7-episodesjson-flags-skipped_gamesjson-vocabjson)
 8. [The conversion shard](#8-the-conversion-shard)
@@ -220,6 +220,37 @@ The modifiers the bot API shows on each unit row at a step. Every column is int1
   clock and the creation times is estimated per game as the median over the additions.
 - **Fog rows (V6).** A remembered row carries their hero's modifiers as last seen.
 
+### mods_inst.parquet
+
+The same unit rows' modifiers with each instance separately, as the bot API's `GetModifierList` lists them: one row per
+modifier instance, in creation order (oldest first). mods.parquet merges the instances of a name into one row (an
+Invoker with three Exort orbs shows one Exort); this table keeps all of them. For analysis; the conversion copies it
+but no stream reads it.
+
+| column | dtype | meaning |
+|---|---|---|
+| `ep` | int32 | Episode |
+| `step` | int16 | Step |
+| `ent` | int16 | The unit's ent code |
+| `mod` | int16 | Modifier id, as mods.`mod` |
+| `ix` | int32 | The instance's index on the unit (the items sidecar's `ix`) |
+| `age` | int16 | Time since the instance's creation, 0.1 s (at least 0) |
+| `rem` | int16 | Remaining duration in 0.1 s as `GetModifierRemainingDuration` reports it: duration - age (at least 0) for a timed modifier, -(10 + age) for a permanent one (the API's -(1 + age) in seconds) |
+| `st` | int16 | Stack count (0 for Invoker's orbs) |
+
+- **Which rows.** The unit rows and names of mods.parquet: the vocabulary's names, the "own" names on our hero only, none
+  on an unseen unit, and a remembered row of their hero with its instances as last seen.
+- **Order.** By creation time, then `ix`.
+- **Which instances are alive** (`hero_mods.Instances`). An instance is the sidecar's add on (`e`, `ix`) with one
+  creation time `ct`; an add with the same name and `ct` updates it. It ends at the first of: its removal line (matched
+  by `e` and `ix`; a removal carries no real name, so removals cannot be counted by name); a new instance in the same
+  (`e`, `ix`); for Invoker's orbs, the creation of the third newer orb on the unit (the game keeps the 3 newest; some orb
+  removals are missing); for a timed modifier of at most 1 s (an aura's effect, refreshed without a line), a new
+  instance of the same name from the same caster on the unit; for a timed modifier over 1 s, its duration (as
+  mods.parquet).
+- **Age.** The creation time is in server game time; its offset to the episode's clock is mods.parquet's per-game
+  estimate.
+
 ## 6. items, item_labels, kills, vecs
 
 ### items.parquet
@@ -418,6 +449,7 @@ which module writes what.
 | `attacks.parquet` | `attacks merge` | Who attacks whom ([attacks.md](attacks.md)) |
 | `clicks.parquet` | `traj.finish` | The built clicks tables, concatenated |
 | `labels_all.parquet` | `traj.finish` | The built labels_all tables, concatenated, `ep` renumbered |
+| `mods_inst.parquet` | `traj.finish` | The built mods_inst tables, concatenated, `ep` renumbered |
 | `label_src.parquet` | `traj.finish` | steps.parquet's `ep step rk tc nu seq` |
 | `cast_src.parquet` | `traj.finish` | casts.parquet's `ep step dt ty tgt tc seq nu temp tpx tpy` |
 | `dirs.txt` | `convert shard` | The source directories, relative to the extraction root |

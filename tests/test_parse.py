@@ -107,3 +107,21 @@ def test_label_rows_every_label():
     assert (r[0]["px"], r[0]["py"], r[0]["wpx"], r[0]["wpy"]) == (10, 20, 1, 2) and r[1]["tgt"] == 7
     assert r[2]["rk"] == build.RK["stop_hold"] and r[3]["rk"] == 65 and r[3]["tgt"] == 9
     assert all(x["slot"] == -1 and x["ctgt"] == -9 and x["cast"] == 0 for x in r)
+
+
+def test_mod_instances(tmp_path):
+    from dotaparse import hero_mods
+    Q, E = "modifier_invoker_quas_instance", "modifier_invoker_exort_instance"
+    m = lambda t, ix, n, a=1, d=-1.0, ct=None, ca=1: json.dumps({"k": "m", "t": t, "e": 5, "a": a, "n": n, "ix": ix, "d": d,
+                                                                 "ct": t + 100 if ct is None else ct, "st": 0, "ca": ca}, separators=(",", ":"))
+    lines = [m(0.0, 1, Q), m(1.0, 2, E), m(2.0, 3, E), m(3.0, 4, Q),  # four orbs, no removal: the oldest goes
+             m(3.0, 9, "aura", d=0.5), m(4.0, 10, "aura", d=0.5),       # an aura re-added by its caster: the older ends
+             m(0.0, 7, "timed", d=2.0), m(0.5, 8, "gone"), m(1.5, 8, "x", a=0)]
+    p = tmp_path / "g.items.jsonl"; p.write_text("\n".join(lines) + "\n")
+    inst = hero_mods.Instances(hero_mods.ItemsFile(p), 100.0, names={Q, E, "aura", "timed", "gone"})
+    at = inst.at(5, 4.0)
+    assert [(n, ix) for n, ix, *_ in at] == [(E, 2), (E, 3), (Q, 4), ("aura", 10)]
+    assert at[0][2:] == (3.0, -4.0, 0) and at[3][3] == 0.5
+    assert [n for n, *_ in inst.at(5, 1.0)] == [Q, "timed", "gone", E] and inst.at(5, 1.0)[1][3] == 1.0  # same ct: by ix
+    assert "gone" not in [n for n, *_ in inst.at(5, 1.6)] and "timed" not in [n for n, *_ in inst.at(5, 2.5)]
+    assert inst.stats["orb_fifo"] == 1 and inst.stats["aura_caster"] == 1 and inst.stats["removal"] == 1

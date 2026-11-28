@@ -61,6 +61,10 @@ Tables (each keyed by ep and step; "ent" is the unit column's code: -1 our hero,
                  the death, the creep still in that step's rows), ent, own (1 our side's creep), who (1 our hero, 2
                  theirs, 0 not a hero), deny (the killer's team is the creep's), rclick (a right-click, not a spell).
                  Our last hit is who 1 and not deny; our deny is who 1 and deny.
+  mods_inst.parquet mods.parquet's unit rows with each modifier instance separately, in creation order:
+                 ep step ent mod ix age rem st (hero_mods.Instances: ix the sidecar's instance index, age the time
+                 since creation in 0.1 s, rem the bot API's remaining duration in 0.1 s, -10 x (1 + age s) for a
+                 permanent one; Invoker's orbs keep the 3 newest).
   labels_all.parquet every hero click of clicks.parquet with the label it resolves to as its step's only click
                  (label_rows: type tgt px py wpx wpy lm rk tc nu seq as in steps, the cast columns as in casts), plus
                  the inserted attacks; chosen 1 marks the steps.parquet labels, cast 1 the casts.parquet rows
@@ -718,6 +722,8 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             items_p = d / f"{g['id']}.items.jsonl"
             isrc = hero_mods.ItemsFile(items_p)  # read once, each line parsed once, shared by its four readers
             side = hero_mods.Side(items_p, isrc)
+            if V6:  # mods_inst.parquet's instances
+                side.inst = hero_mods.Instances(isrc, side.offset)
             # the game's other readers ride on ab, keeping the yielded tuple's shape: modifiers / range, inventory,
             # orders
             ab.side, ab.isc = side, item_obs.Sidecar(items_p, isrc)
@@ -868,7 +874,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
                            pa.field("fate", u8_), pa.field("units", pa.list_(pa.int32()))])
     vcols = VEC_COLS + (("wpx", "wpy", "wvx", "wvy") if V6 else ())
     vsch = pa.schema([pa.field(c, pa.int32() if c == "ep" else pa.int16()) for c in vcols])
-    acc = {s: {"U": [], "G": [], "S": [], "A": [], "C": [], "E": [], "M": [], "IR": [], "IL": [], "R6": [], "X6": [], "F6": [], "K": [], "VC": [], "CK": [], "LA": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
+    acc = {s: {"U": [], "G": [], "S": [], "A": [], "C": [], "E": [], "M": [], "IR": [], "IL": [], "R6": [], "X6": [], "F6": [], "K": [], "VC": [], "CK": [], "LA": [], "MI": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
     ist: dict = defaultdict(int)
     skipped: dict = {}
     bd_game: list = [None, None]
@@ -888,7 +894,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
             a["skipped"] += 1
             continue
         side = ab.side
-        them_mods, vit = defaultdict(list), []
+        them_mods, them_inst, vit = defaultdict(list), defaultdict(list), []
         bdp = getattr(demo, "_bdp", None)
         if bdp is None and demo.towers:  # once a game (both sides' demos share its frames), for the tier 2+ mid towers
             # only: the only rows read below
@@ -924,6 +930,13 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
                     a["M"].append((ep, step, rent, mid, -1 if rem < 0 else min(int(round(rem * 10)), 32767), min(st, 32767)))
                     if V6 and rent == -2:
                         them_mods[step].append(a["M"][-1][3:])
+            if V6:  # mods_inst.parquet: the same unit rows' modifier instances, each separately
+                for n_, ix_, age, rem, st in side.inst.at(ent, t):
+                    mid = mod_ids.get(n_)
+                    if mid and (n_ not in own_only or ent == demo.sf):
+                        a["MI"].append((ep, step, rent, mid, ix_, min(int(round(age * 10)), 32767), max(-32768, min(32767, int(round(rem * 10)))), min(st, 32767)))
+                        if rent == -2:
+                            them_inst[step].append(a["MI"][-1][3:])
         U["rngb"], U["hlvl"], U["bdp"] = RB, LVL, BD
         if V6:  # their hero's memory, the rune spots and the ground's world columns
             alive = [any(h[0] == demo.them and h[7] for h in f_["h"]) for f_ in fs]
@@ -935,6 +948,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
             F = np.array([(a["nU"] + i, s_, s_ - int(u_step[i])) for i, s_ in fog], np.int64).reshape(-1, 3)
             for i, s_ in fog:
                 a["M"] += [(ep, s_, -2, *m) for m in them_mods.get(int(u_step[i]), ())]
+                a["MI"] += [(ep, s_, -2, *m) for m in them_inst.get(int(u_step[i]), ())]
             a["X6"].append(X6); a["F6"].append(F)
             rec, rs_ = {}, np.unique(u_step).tolist()
             # the spots' records as an array [steps, NSPOT, 3], merged in v6_units; sight from our team's q lines, rec
@@ -1069,6 +1083,9 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
             pq.write_table(pa.table({f.name: col for f, col in zip(ksch_, cols(a["CK"], len(ksch_)))}, schema=ksch_), o / "clicks.parquet", compression="zstd")
             lsch_ = pa.schema([(c, getattr(pa, t)()) for c, t in LABEL_FIELDS])  # every click's label (analysis; no stream reads it)
             pq.write_table(pa.table({f.name: col for f, col in zip(lsch_, cols(a["LA"], len(lsch_)))}, schema=lsch_), o / "labels_all.parquet", compression="zstd")
+            isch_ = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int16()), ("mod", pa.int16()), ("ix", pa.int32()),
+                               ("age", pa.int16()), ("rem", pa.int16()), ("st", pa.int16())])  # each modifier instance (no stream reads it)
+            pq.write_table(pa.table({f.name: col for f, col in zip(isch_, cols(a["MI"], len(isch_)))}, schema=isch_), o / "mods_inst.parquet", compression="zstd")
         (o / "episodes.json").write_text(json.dumps(a["E"]))
         (o / "flags").write_text(f"dotaparse.build: windows 0-{UNTIL:.0f} s x 30 s, both mid sides, abil + casts tables, wind-up repeat casts and attack repeats dropped; mods (dotabc modifier vocabulary), units.rngb, items + item_labels (item_obs)\n"
                                  + (f"v6: whole games true 0-{UNTIL:.0f} s from the horn, world columns, fog memory, vitals, rune spots, pickups as attacks\n" if V6 else "")

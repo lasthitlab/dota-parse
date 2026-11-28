@@ -217,3 +217,114 @@ class Side:
         if ranged or on & MAKES_RANGED:
             b += max((v for t0, t1, v in self.items.get(ent, ()) if t0 <= t + 1e-4 < t1), default=0)
         return b
+
+
+ORBS = frozenset({"modifier_invoker_quas_instance", "modifier_invoker_wex_instance", "modifier_invoker_exort_instance"})
+NORB = 3  # Invoker keeps his 3 newest orbs
+
+
+class Instances:
+    """One game's modifier instances, each kept separately (Side.mods merges the instances of a name).
+
+    An instance is a (unit, ix) of the sidecar's 'm' adds with one creation time ct. It is alive from its add until the
+    first of:
+
+    - its removal line (a=0, matched by (e, ix): a removal carries no real name, so it cannot be counted by name);
+    - an add at the same (e, ix) with another name or creation time (a new instance in the slot); an add with the same
+      name and ct is the same instance updated (a new segment, e.g. another stack count);
+    - for an Invoker orb (ORBS), the add of the NORB-th newer orb on the unit: the game keeps the NORB newest, oldest
+      first, and some orb removals are missing from the sidecar;
+    - for a timed instance of at most 1 s (an aura's effect, refreshed without a line), the add of a new instance of the
+      same name from the same caster (ca) on the unit; such an instance is otherwise ended by its removal only;
+    - for a timed instance over 1 s, its duration (Side.mods' rule: some removals are missing).
+
+    Attributes:
+        seg: entity -> [(t0, t1, name, ix, d, ct, st)] sorted by t0, one per state of an instance.
+        stats: counts of the instance ends by rule ("removal", "slot", "orb_fifo", "aura_caster", "open").
+        offset: the game's ct - t offset (s), Side.offset.
+
+    Args:
+        src: the game's ItemsFile.
+        offset: Side.offset of the same game.
+        names: the modifier names kept (default the vocabulary's); adds of other names are skipped, as in Side.
+    """
+
+    _bucket = Side._bucket
+
+    def __init__(self, src: ItemsFile, offset: float, names=None):
+        from collections import Counter
+        names = set(vocab()[0]) if names is None else set(names)
+        self.offset = offset
+        self.seg: dict[int, list] = defaultdict(list); self._bk: dict[int, dict] = {}
+        self.stats: Counter = Counter()
+        open_: dict[tuple, list] = {}  # (e, ix) -> [t0, name, d, ct, st, ca]
+        orbs: dict[int, list] = defaultdict(list)  # e -> its open orbs' keys
+        byname: dict[tuple, set] = defaultdict(set)  # (e, name) -> its open keys
+
+        def close(key, t, why):
+            v = open_.pop(key)
+            byname[(key[0], v[1])].discard(key)
+            self.seg[key[0]].append((v[0], t, v[1], key[1], v[2], v[3], v[4]))
+            if v[1] in ORBS:
+                orbs[key[0]].remove(key)
+            if why:
+                self.stats[why] += 1
+
+        for d in src.lines(b"m"):
+            t, key = d["t"], (d["e"], d["ix"])
+            prev = open_.get(key)
+            if d["a"] != 1:
+                if prev is not None:
+                    close(key, t, "removal")
+                continue
+            n = d["n"]
+            if n not in names:
+                continue
+            ct, dur, ca = d.get("ct", 0.0), d.get("d", -1.0), d.get("ca")
+            same = prev is not None and prev[1] == n and prev[3] == ct
+            if prev is not None:
+                close(key, t, None if same else "slot")
+            if not same and 0 < dur <= 1.0:
+                for k in [k for k in byname[(key[0], n)] if open_[k][5] == ca and 0 < open_[k][2] <= 1.0]:
+                    close(k, t, "aura_caster")
+            open_[key] = [t, n, dur, ct, d.get("st", 0), ca]; byname[(key[0], n)].add(key)
+            if n in ORBS:
+                orbs[key[0]].append(key)
+                if not same:
+                    for k in sorted(orbs[key[0]], key=lambda k: (open_[k][3], k[1]))[:-NORB]:
+                        close(k, t, "orb_fifo")
+        for key in list(open_):
+            close(key, 1e9, "open")
+        for e in self.seg:
+            self.seg[e].sort()
+
+    def at(self, ent: int, t: float) -> list[tuple[str, int, float, float, int]]:
+        """The instances on an entity at parse time t, as the bot API lists them (GetModifierList: each separately).
+
+        Args:
+            ent: the entity index.
+            t: parse time (s).
+
+        Returns:
+            [(name, ix, age s, remaining s, stacks)] in creation order (ct, then ix). age is the time since the
+            creation (at least 0); remaining is duration - age (at least 0) for a timed instance and -(1 + age) for a
+            permanent one (GetModifierRemainingDuration's values). A timed instance over 1 s past its duration is gone.
+        """
+        if ent not in self.seg:
+            return []
+        out = []
+        segs = self._bucket(ent, t)
+        for t0, t1, n, ix, d, ct, st in self.seg[ent] if segs is None else segs:
+            if t0 > t + 1e-4:
+                break
+            if t < t1 - 1e-4:
+                el = t + self.offset - ct
+                if d > 0:
+                    if d > 1.0 and d - el <= 0:
+                        continue
+                    rem = max(d - el, 0.0)
+                else:
+                    rem = -(1.0 + max(el, 0.0))
+                out.append((ct, ix, n, max(el, 0.0), rem, st))
+        out.sort()
+        return [(n, ix, age, rem, st) for _, ix, n, age, rem, st in out]

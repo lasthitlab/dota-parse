@@ -70,7 +70,7 @@ STEP_COUNTS = False  # no per-step count arrays beyond small_*.npz's NATS / NMPS
 # (dotabc requires False)
 DIR_TABLES = ("units", "steps", "ground", "mods", "abil", "casts")
 # the conversion's sidecar parquets (finish), and the two that are column subsets of a built table
-SIDECARS = ("items", "item_labels", "kills", "vecs", "attacks", "clicks", "label_src", "cast_src", "labels_all")
+SIDECARS = ("items", "item_labels", "kills", "vecs", "attacks", "clicks", "label_src", "cast_src", "labels_all", "mods_inst")
 SRC_COLS = {"label_src": ("steps", ("ep", "step", "rk", "tc", "nu", "seq")),
             "cast_src": ("casts", ("ep", "step", "dt", "ty", "tgt", "tc", "seq", "nu", "temp", "tpx", "tpy"))}
 
@@ -178,6 +178,7 @@ def finish(out: str | Path, dirs) -> None:
       attacks.parquet                     who attacks whom (dotaparse.attacks)
       clicks.parquet                      every hero click and its fate (dotaparse.build)
       labels_all.parquet                  every hero click's resolved label and the inserted labels (dotaparse.build)
+      mods_inst.parquet                   each modifier instance on the unit rows (dotaparse.build)
       label_src.parquet                   steps.parquet's ep, step and label source columns (rk, tc, nu, seq)
       cast_src.parquet                    casts.parquet's ep, step, dt, ty, tgt and source columns (tc, seq, nu,
                                           temp, tpx, tpy)
