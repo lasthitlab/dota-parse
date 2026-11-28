@@ -273,6 +273,21 @@ Our hero's inventory as spans of steps `[s0, s1)`.
 
 A span starts at the first step whose frame shows the change.
 
+**Effect spans (kind 1).** The items and their modifiers: `item_tango` and `item_tango_single` `modifier_tango_heal`
+(both items get the span), `item_flask` `modifier_flask_healing`, `item_clarity` `modifier_clarity_potion`,
+`item_bottle` `modifier_bottle_regeneration`. Each instance of the modifier on our hero (the Items sidecar's `m` lines)
+lasts from its add to the first of:
+
+- its removal line, matched by `(e, ix)` and never by name (parses before the removal lines were named carry a
+  placeholder name on every removal, and build the same);
+- an add of another instance at the same `(e, ix)`;
+- its duration `d` past its creation time, the rule of mods.parquet (a few removal lines are missing).
+
+Overlapping or touching instances make one span. A span still on at the episode's end runs to it. On a 12-game check
+pack (builds 6989 and 6992) the spans' medians are tango 16 s (some 32 s: a 32 s instance, or two in a row), salve 13 s,
+clarity 25 s (shorter when damage breaks it), bottle 2.7 s per charge: the durations the replays' `d` fields carry.
+Before this rule every kind 1 span ran from the first add to the episode's end.
+
 ### item_labels.parquet
 
 One row per item use by our hero.

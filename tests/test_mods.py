@@ -80,4 +80,23 @@ def test_removal_name_ignored(tmp_path, rm_name):
     side = hero_mods.Side(p)
     assert AURA in names(side, 1.9) and AURA not in names(side, 2.1)
     assert "modifier_tango_heal" in names(side, 2.9) and "modifier_tango_heal" not in names(side, 3.1)
-    assert dict(item_obs.Sidecar(p).mods[5]) == {"modifier_tango_heal": [(0.0, 1)]}  # additions only
+    assert dict(item_obs.Sidecar(p).effects[5]) == {"modifier_tango_heal": [(0.0, 3.0)]}  # ends at its removal
+
+
+def test_item_effect_spans(tmp_path):
+    """items.parquet kind 1: each effect instance from its add to its removal (by (e, ix)) or, without one, its
+    duration; overlapping instances merged; a span still on runs to the episode's end."""
+    from dotaparse import item_obs
+    tango, flask, clarity = "modifier_tango_heal", "modifier_flask_healing", "modifier_clarity_potion"
+    p = tmp_path / "g.items.jsonl"
+    p.write_text("\n".join([
+        m(1.0, 4, tango, d=16.0, ct=101.0), m(5.0, 4, "?", a=0),                           # 1.0-5.0, removed
+        m(4.0, 6, tango, d=16.0, ct=104.0), m(9.0, 6, "x", a=0),                           # 4.0-9.0: merged, 1.0-9.0
+        m(20.0, 7, flask, d=10.0, ct=120.0),                                                # no removal: 20.0-30.0
+        m(40.0, 8, clarity, d=25.0, ct=140.0)]) + "\n")                                    # still on at the end
+    ids = {"item_tango": 1, "item_tango_single": 2, "item_flask": 3, "item_clarity": 4}
+    ts = [round(0.1 * i, 3) for i in range(500)]
+    rows, _ = item_obs.episode_rows(0, {"lane": "1@0.0:x", "steps": 450}, 5, item_obs.Sidecar(p), ts, [], ids,
+                                    {"unknown_item": 0, "label_off_slot": 0, "labels": 0})
+    spans = sorted((a, s0, s1) for ep, kind, a, s0, s1, *_ in rows if kind == 1)
+    assert spans == [(1, 10, 90), (2, 10, 90), (3, 200, 300), (4, 400, 450)]

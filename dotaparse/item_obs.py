@@ -6,7 +6,8 @@ Input is the game's Items sidecar (written by the parser's Items class: 'i' inve
   items.parquet        ep, kind, a, s0, s1, item, charges, cd10: spans of steps [s0, s1) in the episode.
                        kind 0: inventory slot a holds `item` (an id from vocab.load_ids) with `charges`; cd10 is the
                          cooldown left at s0 in 0.1 s, which counts down one per step.
-                       kind 1: the effect modifier of item a (EFFECTS, e.g. a tango's heal) is on our hero.
+                       kind 1: the effect modifier of item a (EFFECTS, e.g. a tango's heal) is on our hero: from an
+                         instance's add to its end (Sidecar.effects), overlapping instances merged.
                        kind 2: our hero's max mana, in `charges`.
   item_labels.parquet  ep, step, slot, item: our hero used this item. The label sits at the click's step (the last step
                        whose frame is before the click, as for every other click) and is kept only when the item's own
@@ -36,7 +37,10 @@ class Sidecar:
 
     Attributes:
         slots: hero -> slot -> [(t, name, item entity or -1, charges, cooldown s)] in file order, slots 0..SLOTS-1.
-        mods: hero -> effect modifier name -> [(t, added 1 / removed 0)].
+        effects: hero -> effect modifier name -> [(t0, t1)]: each instance of the modifier, from its add to its end by
+            hero_mods.Instances' rule (its removal line matched by (e, ix), never by name, so old parses' placeholder
+            removal names work; a new instance in its slot; its duration once passed), sorted; t1 is 1e9 for one still
+            on at the end of the parse.
         mm: hero -> [(t, max mana)].
     """
 
@@ -47,22 +51,29 @@ class Sidecar:
             path: the game's Items sidecar.
             src: a hero_mods.ItemsFile of path already read (shared by the build's readers), else path is read.
         """
-        from dotaparse.hero_mods import ItemsFile
+        from dotaparse.hero_mods import Instances, ItemsFile
         self.slots: dict[int, dict[int, list]] = defaultdict(lambda: defaultdict(list))
-        self.mods: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+        self.effects: dict[int, dict[str, list]] = defaultdict(lambda: defaultdict(list))
         self.mm: dict[int, list] = defaultdict(list)
         want = set(EFFECTS.values())
         src = src or ItemsFile(path)
         for d in src.lines(b"i"):  # each kind feeds its own state, so kinds are read one at a time, each in file order
             if d["s"] < SLOTS:
                 self.slots[d["e"]][d["s"]].append((d["t"], d.get("n"), d.get("id", -1), d.get("c", 0), d.get("cd", 0.0)))
-        for d in src.lines(b"m"):
-            # additions only: the removal lines of older parses carry a placeholder name, so an effect span has always
-            # run to the episode's end; reading the named removals of newer parses would make the same game's
-            # items.parquet depend on the parser. Ending a span at its removal (matched by (e, ix), as
-            # hero_mods.Instances) would change items.parquet and is left to its own change.
-            if d["a"] == 1 and d["n"] in want:
-                self.mods[d["e"]][d["n"]].append((d["t"], d["a"]))
+        inst = Instances(src, names=want)
+        for e, segs in inst.seg.items():
+            ends: dict[tuple, list] = {}  # (ix, name, ct) -> [t0, t1, d] of one instance, over its segments
+            for t0, t1, n, ix, d, ct, _st in segs:
+                v = ends.setdefault((ix, n, ct), [t0, t1, d])
+                v[0], v[1] = min(v[0], t0), max(v[1], t1)
+            for (ix, n, ct), (t0, t1, d) in ends.items():
+                if d > 1.0:  # a timed instance is gone once its duration has passed (Instances.alive)
+                    t1 = min(t1, ct - inst.offset + d)
+                if t1 > t0:
+                    self.effects[e][n].append((t0, t1))
+        for e in self.effects:
+            for v in self.effects[e].values():
+                v.sort()
         for d in src.lines(b"r"):
             self.mm[d["e"]].append((d["t"], d["mm"]))
 
@@ -145,17 +156,16 @@ def episode_rows(ep: int, e: dict, hero: int, side: Sidecar, ts: list[float], or
             if x0[2] >= 0 and x1[2] != x0[2] and x0[3] <= 1:
                 moved[x0[2]].add(x1[0])
     for name, mod in EFFECTS.items():
-        on = None
-        for t, added in side.mods.get(hero, {}).get(mod, []):
-            if added and on is None:
-                on = t
-            elif not added and on is not None:
-                s0, s1 = first(on), first(t)
-                if s0 < s1:
-                    rows.append((ep, 1, ids.get(name, 0), s0, s1, 0, 0, 0))
-                on = None
-        if on is not None and first(on) < n:
-            rows.append((ep, 1, ids.get(name, 0), first(on), n, 0, 0, 0))
+        spans: list[list[int]] = []  # the instances' step spans, overlapping or touching ones merged
+        for t0, t1 in side.effects.get(hero, {}).get(mod, []):
+            s0, s1 = first(t0), first(t1)
+            if s0 >= s1:
+                continue
+            if spans and s0 <= spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], s1)
+            else:
+                spans.append([s0, s1])
+        rows += [(ep, 1, ids.get(name, 0), s0, s1, 0, 0, 0) for s0, s1 in spans]
     mm = side.mm.get(hero, [])
     for a, b in zip(mm, mm[1:] + [None]):
         s0, s1 = first(a[0]), n if b is None else first(b[0])
