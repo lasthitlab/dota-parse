@@ -17,8 +17,9 @@ Contents
 
 ## 1. The fog-of-war tables
 
-The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid. It comes as four files,
-which `scripts/fow_pack.py` packs into one file:
+The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid. It comes as two map files,
+which `scripts/fow_pack.py` packs into one file (see [map-extract.md](map-extract.md) for how to extract them from
+`dota.vpk`):
 
 ```bash
 python scripts/fow_pack.py TABLES_DIR OUT.bin
@@ -27,40 +28,26 @@ python scripts/fow_pack.py TABLES_DIR OUT.bin
 The parser reads `OUT.bin` through `-Ddotaparse.fow=OUT.bin`. `dotaparse.parse.Parser` and `scripts/parse.py` pass it
 from `--fow` or `$DOTAPARSE_FOW`.
 
-### The four source files (TABLES_DIR)
+### The two source files (TABLES_DIR)
 
 | file | format |
 |---|---|
 | `blocker_grid.bin` | uint8 `[296 * 296]`, x-major: one byte per 64-unit cell. Bit `0x80` a tree, `0x40` and `0x20` two blocker kinds, `0x1f` (the low 5 bits) the height level. `fow_pack.py` asserts the 296 x 296 size. |
 | `tree_bit_to_cell.json` | `[{"bit", "gx", "gy"}]`: the grid cell of each bit of the replay's tree-state words |
-| `fow_precomputed_cells.bin` | `[701 * 701]` records, one per cell offset `(dx, dy)` from a viewer at the centre `(350, 350)`. Each record is int32 `ang`, `a0`, `a1`; float32 `base`; int32 `b0`, `b1`; float32 `baseb` (little endian). |
-| `fow_angle_lut.bin` | float64 angles that the records' angle indices point into |
 
-In a record:
-
-- `ang` is the angle index of the offset cell seen from the viewer. -1 means no angle, and such a cell is visible
-  when in range.
-- `(a0, a1)` and `(b0, b1)` are the ends of the occluder interval the cell casts in each of two cases, as angle
-  indices.
-- `base` and `baseb` are the intervals' base distances.
-
-[rune-sight.md](rune-sight.md#3-the-fog-model) says which case applies.
+The per-offset shadow-casting tables (angles and occluder intervals for offsets within +-80 cells, covering vision radii
+up to 64 x 80 = 5120 units) are map-independent and are computed analytically inside `RuneFog.java` at JVM startup.
 
 ### The packed file
-
-`fow_pack.py` crops the records to +-80 cells around the viewer, which covers vision radii up to 64 x 80 = 5120 units.
-It also renumbers the angle indices into the angles actually used. Together these shrink the file about tenfold.
 
 The layout is little endian:
 
 | part | content |
 |---|---|
-| magic | `b"FOW1"` |
-| header | int32 `N` (296), `CROP` (80), `NTREE`, `NANG` |
+| magic | `b"FOW2"` |
+| header | int32 `N` (296), `NTREE` |
 | blocker grid | uint8 `[N * N]` |
 | trees | int32 `[NTREE, 3]`: (bit, gx, gy) |
-| angles | float64 `[NANG]` |
-| records | `(2 CROP + 1)^2` records, in `(dx + CROP) * (2 CROP + 1) + dy + CROP` order. Each record is int32 `ang`, `a0`, `a1`, `b0`, `b1` (indices into the angles, -1 none), then float32 `base`, `baseb`. |
 
 The grid's cells are 64 world units. With the default `-Ddotaparse.fowhalf=9472` the grid spans world -9472 to 9472
 on both axes (296 x 64 = 18944).

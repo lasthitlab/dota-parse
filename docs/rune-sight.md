@@ -121,9 +121,11 @@ Only the viewers whose range can reach a spot's neighbourhood are evaluated.
 ### Shadow casting
 
 For one viewer at height level `vh` with radius `r`, the model collects **occluder intervals**. Each is an angular
-interval with a base distance, cast by the blocking cells within `r`. The fog tables supply both from a precomputed
-per-offset table: each offset `(dx, dy)` holds the angle at which the cell lies, and its occluder interval in each of
-two cases. A blocking cell at height level `ch` casts:
+interval with a base distance, cast by the blocking cells within `r`. `RuneFog` precomputes a per-offset table at
+startup for offsets `(dx, dy)` within +-80 cells: each offset holds the cell's polar angle and its occluder interval in
+each of two cases (non-tree blocker: circle of radius `sqrt(0.5)` at `(dx, dy)`, `base = dx^2 + dy^2`; tree blocker:
+circle of radius `90/64` at `(dx - 0.5, dy - 0.5)`, `baseb = (dx - 0.5)^2 + (dy - 0.5)^2`). A blocking cell at height
+level `ch` casts:
 
 | cell | casts |
 |---|---|

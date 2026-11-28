@@ -50,34 +50,47 @@ final class RuneFog {
     static final float FROM = -10f;
     static final int FULLP = 0xFFFF, WIN = 8;
 
-    // the fog tables (-Ddotaparse.fow), loaded once per JVM. Layout, little-endian: int magic "FOW1", int N (grid side),
-    // int CROP (largest offset in the per-offset table), int nt (trees), int na (angles); N * N cell bytes; nt trees
-    // (int state bit, int gx, int gy); na doubles (angles); then (2 * CROP + 1)^2 per-offset records of 5 ints (angle
-    // index of the cell, two occluder interval ends for each of two cases) and 2 floats (their base distances)
-    static final int N, CROP, S;
+    // the fog map (-Ddotaparse.fow), loaded once per JVM. Layout, little-endian: int magic "FOW2", int N (grid side),
+    // int nt (trees); N * N cell bytes; nt trees (int state bit, int gx, int gy). The per-offset occluder intervals
+    // (within +-CROP cells) are computed analytically at startup from circle-tangent cell geometry.
+    static final int CROP = 80, S = 2 * CROP + 1;
+    static final int N;
     static final byte[] BLOCKER;
     static final int[] TREE_BIT, TREE_GX, TREE_GY;
-    static final double[] ANG;
-    static final int[] R_ANG, R_A0, R_A1, R_B0, R_B1;
+    static final double[] R_ANG, R_A0, R_A1, R_B0, R_B1;
     static final float[] R_BASE, R_BASEB;
+    private static double normAng(double a) {
+        double tau = 2.0 * Math.PI;
+        a %= tau;
+        if (a < 0) a += tau;
+        return a >= tau ? 0.0 : a;
+    }
     static {
         String path = System.getProperty("dotaparse.fow");
         if (path == null) throw new IllegalStateException("-Ddotaparse.fow=FILE (the fog tables, docs/inputs.md) is required; -Ddotaparse.runefog=0 skips rune sight");
         try (InputStream in0 = new java.io.FileInputStream(path)) {
             ByteBuffer b = ByteBuffer.wrap(new DataInputStream(in0).readAllBytes()).order(ByteOrder.LITTLE_ENDIAN);
-            if (b.getInt() != 0x31574f46) throw new IOException(path + ": bad magic");
-            N = b.getInt(); CROP = b.getInt(); int nt = b.getInt(), na = b.getInt(); S = 2 * CROP + 1;
+            if (b.getInt() != 0x32574f46) throw new IOException(path + ": bad magic (expected FOW2)");
+            N = b.getInt(); int nt = b.getInt();
             BLOCKER = new byte[N * N]; b.get(BLOCKER);
             TREE_BIT = new int[nt]; TREE_GX = new int[nt]; TREE_GY = new int[nt];
             for (int i = 0; i < nt; ++i) { TREE_BIT[i] = b.getInt(); TREE_GX[i] = b.getInt(); TREE_GY[i] = b.getInt(); }
-            ANG = new double[na]; for (int i = 0; i < na; ++i) ANG[i] = b.getDouble();
-            int nr = S * S;
-            R_ANG = new int[nr]; R_A0 = new int[nr]; R_A1 = new int[nr]; R_B0 = new int[nr]; R_B1 = new int[nr]; R_BASE = new float[nr]; R_BASEB = new float[nr];
-            for (int i = 0; i < nr; ++i) {
-                R_ANG[i] = b.getInt(); R_A0[i] = b.getInt(); R_A1[i] = b.getInt(); R_B0[i] = b.getInt(); R_B1[i] = b.getInt();
-                R_BASE[i] = Float.intBitsToFloat(b.getInt()); R_BASEB[i] = Float.intBitsToFloat(b.getInt());
-            }
         } catch (IOException e) { throw new UncheckedIOException(e); }
+        int nr = S * S;
+        R_ANG = new double[nr]; R_A0 = new double[nr]; R_A1 = new double[nr]; R_B0 = new double[nr]; R_B1 = new double[nr];
+        R_BASE = new float[nr]; R_BASEB = new float[nr];
+        double radA = Math.sqrt(0.5), radB = 90.0 / 64.0, smallB = 1.03248;
+        for (int dx = -CROP; dx <= CROP; ++dx) for (int dy = -CROP; dy <= CROP; ++dy) {
+            int r = (dx + CROP) * S + dy + CROP;
+            double bx = dx - 0.5, by = dy - 0.5, db2 = bx * bx + by * by, db = Math.sqrt(db2);
+            double cb = Math.atan2(by, bx), dab = db > radB ? Math.asin(radB / db) : smallB;
+            R_B0[r] = normAng(cb - dab); R_B1[r] = normAng(cb + dab); R_BASEB[r] = (float) db2;
+            if (dx == 0 && dy == 0) { R_ANG[r] = -1.0; R_BASE[r] = Float.NaN; continue; }
+            double d2 = (double) dx * dx + (double) dy * dy, d = Math.sqrt(d2), c = Math.atan2(dy, dx);
+            R_ANG[r] = d2 > 5.0 ? normAng(c) : -1.0;
+            double da = d > radA ? Math.asin(radA / d) : Math.PI / 4.0;
+            R_A0[r] = normAng(c - da); R_A1[r] = normAng(c + da); R_BASE[r] = (float) d2;
+        }
     }
 
     final double o; final int W, H, off;
@@ -153,8 +166,8 @@ final class RuneFog {
                     else if (ch <= vh) { if ((fl & 0x40) != 0) ua = true; }
                     else if ((fl & 0x20) != 0) ua = true;
                     int r = (dx + CROP) * S + dy + CROP;
-                    if (ub) add(ANG[R_B0[r]], ANG[R_B1[r]], sp(R_BASEB[r]));
-                    else if (ua) add(ANG[R_A0[r]], ANG[R_A1[r]], sp(R_BASE[r]));
+                    if (ub) add(R_B0[r], R_B1[r], sp(R_BASEB[r]));
+                    else if (ua) add(R_A0[r], R_A1[r], sp(R_BASE[r]));
                 } }
         }
         /** Cell (x, y) of the grid in this viewer's mask. */
@@ -171,7 +184,7 @@ final class RuneFog {
             int r = (dx + CROP) * S + dy + CROP;
             if (R_ANG[r] < 0) return true;
             if (n < 0) build();
-            int dp = sp(d2), cov = FULLP; double a = ANG[R_ANG[r]];
+            int dp = sp(d2), cov = FULLP; double a = R_ANG[r];
             for (int k = 0; k < n; ++k) if (s[k] <= a && a < e[k] && p[k] < cov) cov = p[k];
             return dp < cov;
         }

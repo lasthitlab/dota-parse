@@ -103,8 +103,10 @@ Two inputs are derived from the game's map and are not shipped. [docs/inputs.md]
 
 | input | used by | how it is passed |
 |---|---|---|
-| Fog-of-war tables (four files, packed into one by `scripts/fow_pack.py`) | the parser's rune-sight model | `--fow FILE` / `$DOTAPARSE_FOW` (the JVM's `-Ddotaparse.fow`) |
+| Fog-of-war map tables (two files, packed into one by `scripts/fow_pack.py`) | the parser's rune-sight model | `--fow FILE` / `$DOTAPARSE_FOW` (the JVM's `-Ddotaparse.fow`) |
 | Ground-height grid (JSON) | the build's ground-ring inputs | `$DOTAPARSE_GROUND` |
+
+See [docs/map-extract.md](docs/map-extract.md) for how to extract both from the game's `dota.vpk`.
 
 The tables must describe the map of the game version the replays were recorded on. The vocabularies and per-build
 tables, the per-hero and creep attack values among them, come from dotabc.
@@ -151,6 +153,7 @@ Each manifest record needs `id`, `build` and `pair`. `build` must fall in one of
 - [docs/built-tables.md](docs/built-tables.md): the built directory's Parquet tables and files, and the conversion
   shard.
 - [docs/inputs.md](docs/inputs.md): the fog-of-war tables, the ground-height grid, and what comes from dotabc.
+- [docs/map-extract.md](docs/map-extract.md): how to extract the fog-of-war map tables and ground-height grid from `dota.vpk`.
 - [docs/rune-sight.md](docs/rune-sight.md): the power-rune spot records and the fog-of-war model behind them.
 - [docs/attacks.md](docs/attacks.md): the attack labels (who attacks whom) and their limits.
 - [docs/vector-casts.md](docs/vector-casts.md): the vector-cast labels.
