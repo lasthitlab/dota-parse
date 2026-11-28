@@ -477,7 +477,7 @@ per-build KV values at load time.
 
 | field | meaning |
 |---|---|
-| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `history` (`"events"`), `self_mask`, `mod_keep` (null), `mod_kinds`, `mod_kind_md5`, `kv_md5` (null), `kv_device`, `a_cols`, `RNGB`, `HLVL`, `THEM_R`, `STEP_COUNTS`, `src_md5`, `layout_version` (1), `whole_md5` |
+| `input` | What the arrays depend on: `episodes_md5` (one md5 per source `episodes.json`), `vocab` (the vocabulary hash), `history` (`"events"`), `self_mask`, `mod_keep` (null), `mod_kinds`, `mod_kind_md5`, `kv_md5` (null), `kv_device`, `a_cols`, `RNGB`, `HLVL`, `THEM_R`, `STEP_COUNTS`, `src_md5`, `producer`, `layout_version` (1), `whole_md5` |
 | `T`, `Tg`, `E`, `G`, `pmax`, `files`, `bytes` | Block length (301), the longest game, blocks, games, the most unit rows in a step (rounded up to 8), stream file shapes, total stream bytes |
 | `dirs` | The source directories, indexed by `fi.npy` |
 | `ep_meta` | `{"cols": ["match", "build", "kvs"], "rows": [...]}`, one row per game: the server build and its static KV set (`A` or `B`, `dotaparse.convert.KVS`) |
@@ -486,6 +486,12 @@ per-build KV values at load time.
 `whole.py`) identify this package's sources. They are informational: dotabc does not check them. The merge does
 require every shard to have the same `input` apart from `episodes_md5`, so shards converted by different code do not
 merge.
+
+`input.producer` names the code that wrote the conversion (`traj.producer`):
+`{"name": "dotaparse", "commit", "version", "dirty"}`. `commit` is `$DOTAPARSE_COMMIT` when set (code shipped without
+its `.git`, such as a `git archive` of that commit; `dirty` false), else the commit of the git checkout holding the
+package (`dirty` true when `git status --porcelain` lists anything), else `"unknown"` (`dirty` true). `version` is
+`pyproject.toml`'s. A merge keeps it and refuses shards with different producers.
 
 dotabc's checks on `input` are in
 [spec section 8.3](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/spec.md#83-input-checks-datacheck_input).

@@ -569,8 +569,8 @@ def merge(out, shards):
         shards: shard directories, in order; empty shards are skipped.
 
     Raises:
-        ValueError: a shard is unfinished or converted with other settings or code, out is not empty, or a label
-            table or ep_meta is on some shards only (or its columns differ).
+        ValueError: a shard is unfinished or converted with other settings or code (another input "producer"
+            included), out is not empty, or a label table or ep_meta is on some shards only (or its columns differ).
     """
     import pyarrow as pa, pyarrow.compute as pc, pyarrow.parquet as pq
     t0 = time.time(); out = Path(out)
@@ -581,6 +581,8 @@ def merge(out, shards):
     ms = [json.loads((s / "meta.json").read_text()) for s in shards]
     nomd5 = lambda i: {k: v for k, v in i.items() if k != "episodes_md5"}
     for s, m in zip(shards, ms):
+        if m["input"].get("producer") != ms[0]["input"].get("producer"):  # (one producer a merge; it is kept in input)
+            raise ValueError(f"merge: {s} written by {m['input'].get('producer')}, {shards[0]} by {ms[0]['input'].get('producer')}")
         if nomd5(m["input"]) != nomd5(ms[0]["input"]) or m["T"] != ms[0]["T"] or list(m["files"]) != list(ms[0]["files"]):
             raise ValueError(f"merge: {s} converted with other settings or code than {shards[0]}")
         for nm, (dt, sh, _) in m["files"].items():

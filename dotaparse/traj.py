@@ -134,7 +134,8 @@ def input_meta(dirs, self_mask, history: str) -> dict:
     """The `input` record of a conversion's meta.json: what its arrays depend on (dotabc's docs/spec.md, "meta.json").
 
     The record holds the source directories' episodes.json md5s (not their paths), the id vocabularies' hash, the
-    settings, and the layout flags dotabc checks. mod_keep and kv_md5 are null here: the conversion stores every
+    settings, the layout flags dotabc checks and the producer (producer(): this package's commit and version; a merge
+    keeps it and refuses shards of different producers). mod_keep and kv_md5 are null here: the conversion stores every
     modifier name and no static KV value, and dotabc applies the modifier subset and the per-build KV values at load
     time. src_md5 (the md5s of this package's deriving sources) is informational.
 
@@ -161,7 +162,47 @@ def input_meta(dirs, self_mask, history: str) -> dict:
             "mod_keep": None if tokens.KEEP is None else sorted(int(v) for v in tokens.KEEP), "mod_kinds": list(tokens.KINDS), "mod_kind_md5": md5(tokens.KIND.tobytes()),
             "kv_md5": None if tokens.KV is None else md5(json.dumps(tokens.KV, sort_keys=True).encode()), "kv_device": tokens.KV_DEVICE, "a_cols": tokens.a_cols(),
             "RNGB": expand.RNGB, "HLVL": expand.HLVL, "THEM_R": expand.THEM_R, "STEP_COUNTS": STEP_COUNTS,
-            "src_md5": {f.name: md5(f.read_bytes()) for f in (here / "expand.py", here / "tokens.py", here / "consts.py", here / "traj.py")}}
+            "src_md5": {f.name: md5(f.read_bytes()) for f in (here / "expand.py", here / "tokens.py", here / "consts.py", here / "traj.py")},
+            "producer": producer()}
+
+
+def producer() -> dict:
+    """The code that wrote a conversion (meta.json input "producer"): this package's name, commit, version and whether
+    its checkout had changes.
+
+    commit is $DOTAPARSE_COMMIT when set (code shipped without its .git, e.g. a `git archive` of that commit: dirty
+    false), else the commit of the git checkout this package sits in (its top level holding dotaparse/), dirty when
+    `git status --porcelain` lists anything, else "unknown" (dirty true: the code is not known to be a commit's).
+    version is pyproject.toml's beside the package, else the installed distribution's, else "unknown".
+    """
+    import os
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    version = "unknown"
+    try:
+        import tomllib
+        version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    except (OSError, KeyError, ValueError):
+        try:
+            from importlib.metadata import version as dist_version
+            version = dist_version("dotaparse")
+        except Exception:
+            pass
+    commit, dirty = os.environ.get("DOTAPARSE_COMMIT", "").strip(), False
+    if not commit:
+        git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, timeout=30)
+        try:
+            top = git("rev-parse", "--show-toplevel")
+            head = git("rev-parse", "--verify", "HEAD^{commit}")
+            if top.returncode or head.returncode or Path(top.stdout.strip()).resolve() != root:
+                raise OSError("not a git checkout of this package")
+            st = git("status", "--porcelain")
+            if st.returncode:
+                raise OSError("git status failed")
+            commit, dirty = head.stdout.strip(), bool(st.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            commit, dirty = "unknown", True
+    return {"name": "dotaparse", "commit": commit, "version": version, "dirty": dirty}
 
 
 def finish(out: str | Path, dirs) -> None:
