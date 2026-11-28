@@ -115,7 +115,7 @@ public class Items {
     private final int[][] goldLast = new int[10][4];
     private final FieldPath[][] goldFp = new FieldPath[10][4];
     private final FieldPath[][] treeFp = new FieldPath[2][];
-    private final int[][] treeLast = new int[2][];
+    private final long[][] treeLast = new long[2][];
 
     Items(BufferedWriter out) { this.out = out; for (int[] g : goldLast) java.util.Arrays.fill(g, Integer.MIN_VALUE); }
 
@@ -186,8 +186,8 @@ public class Items {
         for (int j = 0; j < treeFp[k].length; ++j) treeIdx[k].put(treeFp[k][j], j);
         treeDirty[k] = new boolean[treeFp[k].length];
         java.util.Arrays.fill(treeDirty[k], true);
-        treeLast[k] = new int[treeFp[k].length];
-        java.util.Arrays.fill(treeLast[k], Integer.MIN_VALUE + 7);
+        treeLast[k] = new long[treeFp[k].length];
+        java.util.Arrays.fill(treeLast[k], Long.MIN_VALUE + 7);
     }
 
     private FieldPath[] fps(Entity x) {
@@ -204,6 +204,7 @@ public class Items {
         });
     }
 
+    private static long l(Entity e, FieldPath fp) { if (fp == null) return 0; Object o = e.getPropertyForFieldPath(fp); return o == null ? 0 : ((Number) o).longValue(); }
     private static int i(Entity e, FieldPath fp) { if (fp == null) return 0; Object o = e.getPropertyForFieldPath(fp); return o == null ? 0 : ((Number) o).intValue(); }
     private static float f(Entity e, FieldPath fp) { if (fp == null) return 0; Object o = e.getPropertyForFieldPath(fp); return o == null ? 0 : ((Number) o).floatValue(); }
 
@@ -287,7 +288,7 @@ public class Items {
             for (int j = 0; j < w.length; ++j) {
                 if (!dirty[j]) continue;  // (its path unchanged since its last read: the same value)
                 dirty[j] = false;
-                int v = i(d, w[j]);
+                long v = l(d, w[j]);  // a 64-bit word: intValue() would drop its upper 32 trees
                 if (v == treeLast[k][j]) continue;
                 treeLast[k][j] = v;
                 sb.append("{\"k\":\"w\",\"t\":"); t3(t); sb.append(",\"team\":").append(k + 2).append(",\"i\":").append(j).append(",\"v\":").append(v).append('}');
