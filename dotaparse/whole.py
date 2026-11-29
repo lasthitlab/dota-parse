@@ -23,20 +23,15 @@ from pathlib import Path
 
 import numpy as np
 
-from dotaparse.traj import ACOLS, GCOLS, HCOLS, MCOLS, UCOLS
+# the reader's layout (dotabc): BLOCK a block's steps (plus the leading repeated step), LOSS a crop's loss steps, TABLES
+# table -> (key columns, value columns): u the units with the world-frame / fog / vitals / rune columns (WHOLE_UCOLS),
+# m the modifiers (key ut: their unit's track index in the episode, -1 none), a the abilities, g the globals with the
+# world ground ring, the time of day and their hero alive, h both frames' standing order; SMALL the names in
+# small_lane.npz / small_world.npz, per game [G, Tg]: M Yt Yg Yc V cp Ys Yu Yq, then the per-step token counts
+from dotabc.data import BLOCK, LOSS, SMALL  # noqa: F401 (re-exported)
+from dotabc.streams import HCOLS, TABLES, WHOLE_UCOLS  # noqa: F401
 
-BLOCK = 300  # a block's steps (plus the leading repeated step)
-LOSS = 300   # a crop's loss steps
 LAYOUT_VERSION = 2  # the stored layout's version (meta.json input "layout_version"; 2: ground.parquet's mana alone)
-WHOLE_UCOLS = ("wx", "wy", "wfx", "wfy", "wsx", "wsy", "fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")  # build.WHOLE_UCOLS
-# table -> (key columns, value columns): u the units with the world-frame / fog / vitals / rune columns, m the modifiers
-# (key ut: their unit's track index in the episode, -1 none), a the abilities, g the globals with the world ground
-# ring, the time of day and their hero alive, h both frames' standing order
-TABLES = {"u": (("ent",), UCOLS + WHOLE_UCOLS), "m": (("ut", "mod"), MCOLS), "a": (("who", "slot"), ACOLS),
-          "g": ((), GCOLS + tuple(f"w{i}" for i in range(32)) + ("tod", "alive")),
-          "h": ((), HCOLS + tuple("w" + c for c in HCOLS))}
-# small_lane.npz / small_world.npz, per game [G, Tg]: M Yt Yg Yc V cp Ys Yu Yq, then the per-step token counts NATS NMPS NATHS
-SMALL = ("M", "Yt", "Yg", "Yc", "V", "cp", "Ys", "Yu", "Yq", "NATS", "NMPS", "NATHS")
 
 
 def world(D: dict) -> dict:

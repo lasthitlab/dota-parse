@@ -29,17 +29,10 @@ from pathlib import Path
 
 import numpy as np
 
-from dotabc.consts import NGROUND
-
-UCOLS = ("kind", "side", "x", "y", "z", "hp", "health", "seen", "fx", "fy", "act", "lage", "inc", "sp", "sx", "sy",
-         "dmg", "spa", "apt", "proj", "rng", "rngb", "armor", "hlvl", "bdp")
-MCOLS = ("rem", "st")
-ACOLS = ("ab", "lvl", "ph", "cd", "mc", "ok", "ch", "hd", "ac", "au", "tg")
-GCOLS = tuple(f"g{i}" for i in range(NGROUND)) + ("mana",)
-HCOLS = ("la_t", "cell", "age", "tgt")  # la_t 0 no standing order, else 1 + its type; cell its move cell; age the steps since it changed
-STREAMS = ("tk", "tn", "rs", "rl", "base", "mode", "ev", "d8")  # track keys, runs per track; run starts, run lengths; base, mode per (track, column); events; int8 deltas
-CNT = ("tracks", "runs", "rows", "events", "d8")  # per-episode counts of a table, in this order
-NSLOT, NA = 6, 12
+# the stored layout is the reader's (dotabc.streams): HCOLS la_t 0 no standing order, else 1 + its type, cell its move
+# cell, age the steps since it changed; STREAMS track keys, runs per track, run starts, run lengths, base and mode per
+# (track, column), events, int8 deltas; CNT a table's per-episode counts in this order
+from dotabc.streams import ACOLS, CNT, GCOLS, HCOLS, MCOLS, NA, NSLOT, STREAMS, UCOLS  # noqa: F401 (re-exported)
 
 
 def _i16(v: np.ndarray, what: str) -> np.ndarray:

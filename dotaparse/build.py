@@ -103,7 +103,8 @@ try:  # orjson parses the sidecar lines much faster than the stdlib and gives th
 except ImportError:  # pragma: no cover
     from json import loads as _loads
 
-from dotabc.consts import NSPOT, RUNE_ENT, hero_key
+from dotabc.consts import BEH, NSPOT, RUNE_ENT, hero_key
+from dotabc.inputs import beh_bits
 
 from dotaparse import clean_labels, hero_mods, item_obs, maps, obs, rune_obs, stepdata, vocab
 from dotaparse.lane import load
@@ -113,8 +114,6 @@ ABILITIES = vocab.ABILITIES
 assert ABILITIES == sorted(set(ABILITIES)) and all(set(ABILITIES) <= set(vocab.cast_points(k)) for k, _, _ in vocab.KVS), \
     "the ability vocabulary: not sorted unique, or a name without a cast points entry"
 AB_ID = {n: i + 1 for i, n in enumerate(ABILITIES)}
-BEH = {"NO_TARGET": 1, "UNIT_TARGET": 2, "POINT": 4, "AOE": 8, "CHANNELLED": 16, "TOGGLE": 32, "AUTOCAST": 64, "PASSIVE": 128,
-       "VECTOR_TARGETING": 256, "IMMEDIATE": 512, "DIRECTIONAL": 1024}
 CAST_TYPES = (5, 6, 7, 8, 9, 20)
 NSLOT = 6
 ABIL_COLS = ("ep", "step", "who", "slot", "ab", "lvl", "ph", "cd", "mc", "ok", "ch", "hd", "ac", "tg", "au")
@@ -421,9 +420,8 @@ def on_at(iv: list, t: float) -> bool:
 
 
 def beh(name: str, kvs: str) -> int:
-    """An ability's behaviour bits (BEH) from the KV set's cast-point table's behavior string; 0 for an unknown name."""
-    b = vocab.cast_points(kvs).get(name, {}).get("behavior", "")
-    return sum(v for k, v in BEH.items() if f"DOTA_ABILITY_BEHAVIOR_{k}" in b)
+    """An ability's behaviour bits (dotabc.consts.BEH) from the KV set's cast-point table; 0 for an unknown name."""
+    return beh_bits(vocab.cast_points(kvs).get(name, {}).get("behavior", ""))
 
 
 def vector_pairs(od: list[dict]) -> dict[int, dict]:

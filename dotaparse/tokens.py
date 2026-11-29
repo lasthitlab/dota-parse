@@ -23,9 +23,9 @@ import numpy as np
 
 from dotaparse.expand import NO_ENT, cells
 
-KMOD = 8                        # a unit's modifiers kept per step (observed: at most 7, p99 5)
-NSLOT = 6
-NA = 2 * NSLOT                  # ability tokens: ours 0..5, theirs 6..11
+# KMOD a unit's modifiers kept per step (observed: at most 7, p99 5); NA ability tokens: ours 0..NSLOT-1, theirs after
+from dotabc.inputs import KMOD
+from dotabc.streams import NA, NSLOT
 
 
 class Tokens:
