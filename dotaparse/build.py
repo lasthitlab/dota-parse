@@ -18,8 +18,9 @@ Tables (each keyed by ep and step; "ent" is the unit column's code: -1 our hero,
                        form, Enchant Totem); 0 on creeps and towers
                  hlvl  a hero's level (m_iCurrentLevel, the bot's GetLevel; theirs only in rows where they are seen);
                        0 for non-heroes
-                 bdp   a tier 2+ tower's backdoor protection (backdoor(): no enemy creep within 900 for 15 s; the bot
-                       API does not list it, so it is derived for both sides); 0 for non-towers and tier 1 towers,
+                 bdp   a tier 2+ tower's backdoor protection (backdoor(): no enemy creep within game.json's
+                       backdoor.radius (900) for its activation_time (15 s); the bot API does not list it, so it is
+                       derived for both sides); 0 for non-towers and tier 1 towers,
                        which have none. The mid T1 / T2 towers have rows (obs.TOWER).
                  wx wy wfx wfy wsx wsy (world position, facing x 100, shot target minus position:
                        obs.WORLD_COLS); fog (their hero's row kept from its last sighting: steps since, 0 on a seen row;
@@ -102,10 +103,10 @@ try:  # orjson parses the sidecar lines much faster than the stdlib and gives th
 except ImportError:  # pragma: no cover
     from json import loads as _loads
 
-from dotabc.consts import NSPOT, RUNE_ENT
+from dotabc.consts import NSPOT, RUNE_ENT, hero_key
 
 from dotaparse import clean_labels, hero_mods, item_obs, maps, obs, rune_obs, stepdata, vocab
-from dotaparse.lane import _hero_name, load
+from dotaparse.lane import load
 
 UNTIL = float(os.environ.get("DOTAPARSE_UNTIL", "360"))  # the horizon (s; the parse runs to 360)
 ABILITIES = vocab.ABILITIES
@@ -323,7 +324,7 @@ def ranged_of(cls: str, kvs: str) -> bool | None:
     Returns:
         True ranged, False melee, None when the hero is not in the table.
     """
-    r = vocab.hero_rows(kvs).get(_hero_name({"class": cls}).removeprefix("npc_dota_hero_"))
+    r = vocab.hero_rows(kvs).get(hero_key(cls))
     return None if r is None else bool(r[0])
 
 
@@ -363,25 +364,24 @@ def clean_ctx(demo, start: float, present: set, n: int) -> clean_labels.Ctx:
     return clean_labels.Ctx(lambda t: align_step(demo, start, t), place, lambda e, s_: (s_, e) in present, demo.them, n)
 
 
-BACKDOOR_R, BACKDOOR_T = 900.0, 15.0  # KV backdoor_protection: radius, activation_time
-
-
-def backdoor(frames: list, only: set | None = None, fl: dict | None = None) -> dict[int, list[tuple[float, float]]]:
+def backdoor(frames: list, kvs: str, only: set | None = None, fl: dict | None = None) -> dict[int, list[tuple[float, float]]]:
     """Each tower's backdoor protection intervals.
 
-    Protection is on from the pregame, off while an enemy creep is within BACKDOOR_R of the tower, and on again
-    BACKDOOR_T s after the last such frame. The bot API does not list modifier_backdoor_protection_active, so it is
+    Protection is on from the pregame, off while an enemy creep is within the KV set's backdoor radius of the tower, and
+    on again its activation_time s after the last such frame (game.json "backdoor"). The bot API does not list modifier_backdoor_protection_active, so it is
     derived. Checked on replays: every tower was protected from the pregame, and 3 of 4 mid-game activations fell within
     0.2 s of the modifier's creation time (the replay stream sends a tower's modifiers too rarely for a larger check).
 
     Args:
         frames: the lane file's frames (each with "t", "tw" tower rows and "c" creep rows).
+        kvs: the game's KV set (vocab.kv_set of its build).
         only: the tower entities to compute (None: all); each tower is independent.
         fl: obs.Demo._flat()'s flat creep arrays, for a vectorised nearness test; None tests frame by frame.
 
     Returns:
         {tower entity: [(on, off)]} in parse time, off 1e9 for an interval still open at the end.
     """
+    bd = vocab.game(kvs)["backdoor"]; BACKDOOR_R, BACKDOOR_T = bd["radius"], bd["activation_time"]
     out: dict[int, list] = {}
     last: dict[int, float] = {}; start: dict[int, float] = {}
     nears = None
@@ -860,7 +860,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         if bdp is None and demo.towers:  # once a game (both sides' demos share its frames), for the tier 2+ mid towers
             # only: the only rows read below
             if bd_game[0] != x["match"]:
-                bd_game[:] = [x["match"], backdoor(demo.frames, {e for e, (_, tier) in demo.tower_tiers.items() if tier >= 2}, demo._flat())]
+                bd_game[:] = [x["match"], backdoor(demo.frames, ab.kvs, {e for e, (_, tier) in demo.tower_tiers.items() if tier >= 2}, demo._flat())]
             bdp = demo._bdp = bd_game[1]
         fs = [demo.frames[demo.frame_index(x["start"] + s_ * obs.STEP)] for s_ in range(n)]  # each step's frame
         RB, LVL, BD = np.zeros(NU, np.int64), np.zeros(NU, np.int64), np.zeros(NU, np.int64)

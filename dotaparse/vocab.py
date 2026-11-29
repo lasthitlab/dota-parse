@@ -49,7 +49,7 @@ def cast_points(kvs: str) -> dict:
 
 
 def game(kvs: str) -> dict:
-    """The KV set's game values (dotabc's game.json: towers, tower_t2_min_dmg, melee, range_bonus)."""
+    """The KV set's game values (dotabc's game.json: towers, tower_t2_min_dmg, melee, range_bonus, backdoor)."""
     return table(kvs, "game.json")
 
 

@@ -8,8 +8,7 @@ groups.
 
 The lane frame is a 2-D coordinate system anchored on one team's mid tier 1 tower: `along` points from that tower toward
 the other team's mid tier 1, `across` is `along` turned 90 degrees to the left. mid_towers() finds the two towers in a
-frame and Frame maps world positions into the frame. ORDER names the order types of the "o" lines, and _hero_name maps a
-hero's entity class to the name the combat log uses for it.
+frame and Frame maps world positions into the frame. ORDER names the order types of the "o" lines.
 """
 from __future__ import annotations
 
@@ -21,6 +20,9 @@ from pathlib import Path
 
 ORDER = {1: "move", 2: "move_to", 3: "attack_move", 4: "attack", 5: "cast_pos", 6: "cast_target", 8: "cast",
          10: "hold", 11: "learn", 15: "rune", 16: "buy", 21: "stop"}
+# a point near the river in the middle of the map: each team's mid towers are its towers nearest to it (mid_towers,
+# obs.mid_tower_tiers). Placed by hand on the map (no game file gives it); any point between the two tier 1 towers works.
+MID_CENTRE = (-500.0, -380.0)
 
 
 class Vision:
@@ -101,32 +103,7 @@ def mid_towers(frame: dict) -> dict[int, tuple[float, float]]:
     """
     best = {}
     for ent, team, x, y, hp, tgt in frame["tw"]:
-        d = math.hypot(x + 500, y + 380)
+        d = math.hypot(x - MID_CENTRE[0], y - MID_CENTRE[1])
         if team not in best or d < best[team][0]:
             best[team] = (d, (x, y))
     return {team: xy for team, (_, xy) in best.items()}
-
-
-def _hero_name(h: dict) -> str:
-    """The combat log's name of a hero (npc_dota_hero_x) from its entity class (CDOTA_Unit_Hero_X).
-
-    The names that do not follow from the class are listed; the rest are the class in snake case.
-
-    Args:
-        h: a hero line (uses "class").
-
-    Returns:
-        The npc_dota_hero_* name.
-    """
-    names = {"Nevermore": "nevermore", "FacelessVoid": "faceless_void", "EarthSpirit": "earth_spirit", "CrystalMaiden": "crystal_maiden",
-             "PrimalBeast": "primal_beast", "QueenOfPain": "queenofpain", "StormSpirit": "storm_spirit", "EmberSpirit": "ember_spirit",
-             "VoidSpirit": "void_spirit", "Invoker": "invoker", "Puck": "puck", "Lina": "lina", "Leshrac": "leshrac", "Zeus": "zuus",
-             "Windrunner": "windrunner", "Magnataur": "magnataur", "Furion": "furion", "Necrolyte": "necrolyte", "Rattletrap": "rattletrap",
-             "Obsidian_Destroyer": "obsidian_destroyer", "SkeletonKing": "skeleton_king", "Shredder": "shredder", "Wisp": "wisp",
-             "DoomBringer": "doom_bringer", "Life_Stealer": "life_stealer", "MonkeyKing": "monkey_king", "TemplarAssassin": "templar_assassin",
-             "DragonKnight": "dragon_knight", "Pangolier": "pangolier", "ArcWarden": "arc_warden", "Tinker": "tinker", "Kunkka": "kunkka",
-             "AntiMage": "antimage", "VengefulSpirit": "vengefulspirit"}
-    k = h["class"].replace("CDOTA_Unit_Hero_", "")
-    if k in names:
-        return "npc_dota_hero_" + names[k]
-    return "npc_dota_hero_" + (k.lower() if "_" in k else "".join("_" + ch.lower() if ch.isupper() and i else ch.lower() for i, ch in enumerate(k)))  # a class with underscores already spells them out (Skywrath_Mage would otherwise become skywrath__mage)

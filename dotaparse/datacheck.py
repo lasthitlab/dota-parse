@@ -35,7 +35,7 @@ from pathlib import Path
 
 from dotaparse import mid as mid_mod
 from dotaparse import vocab
-from dotaparse.lane import _hero_name
+from dotabc.consts import hero_key
 
 
 
@@ -145,7 +145,7 @@ def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     logged, with_edge, missing_name, dur_err, cancels = Counter(), Counter(), Counter(), [], 0
     casts = defaultdict(list)  # (ent, name) -> log times
     cast = vocab.cast_points(vocab.kv_set(build))
-    name_of = {_hero_name({"class": c}): e for e, c in mids.items()}
+    name_of = {"npc_dota_hero_" + hero_key(c): e for e, c in mids.items()}  # the combat log's hero names
     for r in L["lane"]:
         if r["k"] == "d" and r["type"] == "ABILITY" and r["att"] in name_of and not r["inf"].startswith("item_") and 0 <= r["t"] <= until:
             casts[(name_of[r["att"]], r["inf"])].append(r["t"])

@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from dotabc.consts import ATTACK_ACTS, hero_key as _hero_key
-from dotaparse.lane import ORDER, Frame, Vision, load, mid_towers
+from dotaparse.lane import MID_CENTRE, ORDER, Frame, Vision, load, mid_towers
 from dotaparse import vocab
 from dotaparse.stepdata import KIND, STEP, VIEW, i16
 
@@ -94,7 +94,7 @@ def mid_tower_tiers(frame: dict) -> dict[int, tuple[int, int]]:
     """
     out = {}
     for team in (2, 3):
-        ts = sorted((math.hypot(x + 500, y + 380), ent) for ent, tm, x, y, hp, tgt in frame["tw"] if tm == team and abs(x - y) < 1500)
+        ts = sorted((math.hypot(x - MID_CENTRE[0], y - MID_CENTRE[1]), ent) for ent, tm, x, y, hp, tgt in frame["tw"] if tm == team and abs(x - y) < 1500)
         for tier, (_, ent) in enumerate(ts[:2], 1):
             out[ent] = (team, tier)
     return out
