@@ -21,8 +21,8 @@
 ```
 replay .dem
   -> Java parser (ParseServe)         one pass per replay -> raw JSONL (lane, items, abilities)
-  -> Python builder (build_pack)      datacheck -> per-step Parquet tables (units, steps, ground,
-                                      abil, casts, mods, items, kills, vecs, attacks, labels_all)
+  -> Python builder (build_pack)      datacheck -> lossless per-step Parquet tables (units, ground,
+                                      abil, mods_inst, orders, swings, clicks, items, kills, vecs, attacks)
 ```
 
 1. **Parse (`.dem` → JSONL)** — `scripts/parse.py` drives the Java parser (`parser/`) to read each replay once up to

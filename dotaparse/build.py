@@ -103,12 +103,12 @@ try:  # orjson parses the sidecar lines much faster than the stdlib and gives th
 except ImportError:  # pragma: no cover
     from json import loads as _loads
 
-from dotatables.vocab import BEH, beh_bits, hero_key
+from dotatables.vocab import ATTACK_ACTS, BEH, beh_bits, hero_key
 
 NSPOT = 2
 RUNE_ENT = -20
 
-from dotaparse import clean_labels, hero_mods, item_obs, maps, obs, rune_obs, stepdata, vocab
+from dotaparse import hero_mods, item_obs, maps, obs, rune_obs, stepdata, vocab
 from dotaparse.lane import load
 
 UNTIL = float(os.environ.get("DOTAPARSE_UNTIL", "360"))  # the horizon (s; the parse runs to 360)
@@ -310,7 +310,6 @@ VEC_ORDER, VEC_PAIR_S = 30, 0.25  # DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION; its 
 # the whole-game unit columns after bdp (world frame, fog memory, vitals, rune spot records) and ground columns
 WHOLE_UCOLS = obs.WORLD_COLS + ("fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")
 WHOLE_GCOLS = tuple(f"w{i}" for i in range(32)) + ("tod", "alive")
-CLEAN = frozenset(clean_labels.RULES)  # every cleaning rule (module docstring)
 LANE_SKIP = frozenset({b"lh", b"wv"})  # lane line kinds neither build nor attacks reads, so lane.load skips them
 
 
@@ -345,23 +344,42 @@ def align_step(demo, start: float, t: float) -> int | None:
     return s if s >= 0 else None
 
 
-def clean_ctx(demo, start: float, present: set, n: int) -> clean_labels.Ctx:
-    """The clean_labels.Ctx of an episode.
+OUTGOING_DAMAGE = 18
+SWING_MAX = 1.0  # s: longest time from a swing's start to its release
 
-    Args:
-        demo: the episode's obs.Demo.
-        start: the episode's stored start (s).
-        present: the (step, ent) pairs that have a unit row.
-        n: the episode's step count.
 
-    Returns:
-        A Ctx with the alignment rule, a unit's (lane, world) position at a step's frame and the unit-row lookup.
+def hero_swings(ev: dict, hero: int, ranged: bool | None, demo, start: float, n: int) -> list[tuple]:
+    """Lossless per-swing attack records for one hero: (t, step, tgt, how).
+
+    tgt uses unit-row ent coding (-2 enemy hero, -1 unresolved, else entity id). how: 0 unresolved, 1 ranged, 2 melee.
     """
-    def place(ent, step):
-        f = demo.frames[demo.frame_index(start + step * obs.STEP)]
-        xy = next(([h[1], h[2]] for h in f["h"] if h[0] == ent), None) or next(([c[3], c[4]] for c in f["c"] if c[0] == ent), None)
-        return None if xy is None else ([round(v) for v in demo.lane(*xy)], [round(v) for v in xy])
-    return clean_labels.Ctx(lambda t: align_step(demo, start, t), place, lambda e, s_: (s_, e) in present, demo.them, n)
+    pls = Counter(o["pl"] for o in ev.get("o", ()) if hero in o["units"])
+    ctrl = pls.most_common(1)[0][0] if pls else None
+    starts = sorted(a["t"] for a in ev.get("a", ()) if a["e"] == hero and a["act"] in ATTACK_ACTS)
+    shots = sorted((p["t"], p["tgt"]) for p in ev.get("p", ()) if p["src"] == hero and p["atk"])
+    shot_t = [s[0] for s in shots]
+    hs, seen = [], set()
+    for o in sorted(((x["t"], x["tgt"]) for x in ev.get("ov", ()) if x["ty"] == OUTGOING_DAMAGE and ctrl is not None and x["src"] == ctrl)):
+        k = (round(o[0] * 30), o[1])
+        if k not in seen:
+            seen.add(k); hs.append(o)
+    hit_t = [h[0] for h in hs]
+    out = []
+    for i, s in enumerate(starts):
+        end = min(starts[i + 1] if i + 1 < len(starts) else float("inf"), s + SWING_MAX)
+        X, how = None, 0
+        j = bisect.bisect_right(shot_t, s)
+        if j < len(shots) and shots[j][0] <= end:
+            X, how = shots[j][1], 1
+        elif not ranged:
+            j = bisect.bisect_left(hit_t, s)
+            if j < len(hs) and hs[j][0] <= end:
+                X, how = hs[j][1], 2
+        st = align_step(demo, start, s)
+        step = st if (st is not None and st < n) else -1
+        tgt = -1 if X is None else (-2 if X == demo.them else int(X))
+        out.append((float(s), step, tgt, how))
+    return out
 
 
 def backdoor(frames: list, kvs: str, only: set | None = None, fl: dict | None = None) -> dict[int, list[tuple[float, float]]]:
@@ -856,7 +874,17 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
                        pa.field("fate", u8t), pa.field("units", pa.list_(pa.int32()))])
     vcols = VEC_COLS
     vsch = pa.schema([pa.field(c, pa.int32() if c == "ep" else pa.int16()) for c in vcols])
-    acc = {s: {"U": [], "G": [], "S": [], "A": [], "C": [], "E": [], "M": [], "IR": [], "IL": [], "RUNE": [], "XW": [], "FOG": [], "K": [], "VC": [], "CK": [], "LA": [], "MI": [], "ATT": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
+    ORDER_FIELDS = (
+        ("ep", "int32"), ("cid", "int32"), ("step", "int16"), ("dt", "float32"), ("t_click", "float32"),
+        ("ty", "uint8"), ("order", "string"), ("tgt", "int32"), ("otgt", "int32"),
+        ("px", "int16"), ("py", "int16"), ("wpx", "int16"), ("wpy", "int16"), ("has_pos", "uint8"),
+        ("rk", "uint8"), ("tc", "uint8"), ("nu", "uint8"), ("seq", "uint8"), ("windup", "uint8"),
+        ("slot", "int16"), ("ab", "int16"), ("item", "int16"), ("ctgt", "int16"), ("cpx", "int16"), ("cpy", "int16"),
+        ("beh", "int16"), ("iid", "int16"), ("temp", "uint8"), ("tpx", "float32"), ("tpy", "float32"),
+    )
+    osch = pa.schema([(c, getattr(pa, t)()) for c, t in ORDER_FIELDS])
+    swsch = pa.schema([("ep", pa.int32()), ("t", pa.float32()), ("step", pa.int16()), ("tgt", pa.int32()), ("how", pa.uint8())])
+    acc = {s: {"U": [], "G": [], "A": [], "E": [], "IR": [], "IL": [], "RUNE": [], "XW": [], "FOG": [], "K": [], "VC": [], "CK": [], "MI": [], "OD": [], "SW": [], "ATT": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
     ist: dict = defaultdict(int)
     skipped: dict = {}
     bd_game: list = [None, None]
@@ -874,7 +902,7 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             a["skipped"] += 1
             continue
         side = ab.side
-        them_mods, them_inst, vit = defaultdict(list), defaultdict(list), []
+        them_inst, vit = defaultdict(list), []
         bdp = getattr(demo, "_bdp", None)
         if bdp is None and demo.towers:  # once a game (both sides' demos share its frames), for the tier 2+ mid towers
             # only: the only rows read below
@@ -904,13 +932,7 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
                 # a tier 1 tower has none: replays add modifier_backdoor_protection_active to the tier 2+ towers only
             if not seen_ and rent != -1:  # an unseen unit shows no modifiers, as in the bot API (its tower rows included)
                 continue
-            for n_, rem, st in ms:
-                mid = mod_ids.get(n_)
-                if mid and (n_ not in own_only or ent == demo.ours):
-                    a["M"].append((ep, step, rent, mid, -1 if rem < 0 else min(int(round(rem * 10)), 32767), min(st, 32767)))
-                    if rent == -2:
-                        them_mods[step].append(a["M"][-1][3:])
-            # mods_inst.parquet: the same unit rows' modifier instances, each separately
+            # mods_inst.parquet: every alive modifier instance on the unit row (downstream derives mods if needed)
             for n_, ix_, age, rem, st in side.inst.at(ent, t):
                 mid = mod_ids.get(n_)
                 if mid and (n_ not in own_only or ent == demo.ours):
@@ -927,7 +949,6 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         fog = fog_rows(u_step, u_ent, n, alive)
         F = np.array([(a["nU"] + i, s_, s_ - int(u_step[i])) for i, s_ in fog], np.int64).reshape(-1, 3)
         for i, s_ in fog:
-            a["M"] += [(ep, s_, -2, *m) for m in them_mods.get(int(u_step[i]), ())]
             a["MI"] += [(ep, s_, -2, *m) for m in them_inst.get(int(u_step[i]), ())]
         a["XW"].append(XW); a["FOG"].append(F)
         rec, rs_ = {}, np.unique(u_step).tolist()
@@ -962,39 +983,8 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             elif o["ty"] == 2 and o["order"] == "move_to":
                 o["rk"] = RK["move_to_point"]
         in_od = {o["cid"] for o in od}
-        base = {o["cid"]: dict(o) for o in od}  # (labels_all: each click as it entered the drops)
-        rep = [windup_repeat(ab, demo.ours, o) for o in od]
-        a["windup_repeats"] = a.get("windup_repeats", 0) + sum(rep)
-        fates.update((o["cid"], stepdata.FATE["windup"]) for o, r in zip(od, rep) if r)
-        od = [o for o, r in zip(od, rep) if not r]
-        rep = attack_repeats(od)
-        a["attack_repeats"] = a.get("attack_repeats", 0) + sum(rep)
-        fates.update((o["cid"], stepdata.FATE["attack_rep"]) for o, r in zip(od, rep) if r)
-        od = [o for o, r in zip(od, rep) if not r]
-        # clean_labels' rules on the hero's clicks, with its swings for the inserted attack labels
-        hev = ab.hev.get(demo.ours)
-        if hev is None:
-            hev = ab.hev[demo.ours] = clean_labels.HeroEvents.of(ab.lane_ev, demo.ours, ranged_of(ab.classes[demo.ours], ab.kvs))
-        present = set(zip(u_step.tolist(), u_ent.tolist())) | {(s_, -2) for _, s_ in fog}
-        before = {o["cid"] for o in od}
-        od, cst = clean_labels.clean(od, hev, clean_ctx(demo, x["start"], present, n), CLEAN)
-        a["clean"] = a.get("clean", Counter()) + cst
-        fates.update((c, stepdata.FATE["clean_rep"]) for c in before - {o["cid"] for o in od if "cid" in o})
-        for o in od:
-            if "ins" in o:  # an inserted attack: its time is the swing's start
-                o.update(rk=RK[f"{o['ins']}_attack"], tc=_tc(o["t_click"], x["start"], o["dt"]), nu=0, seq=0)
-            elif o["ty"] == 21 and o["order"] == "hold":
-                o["rk"] = RK["stop_hold"]
-            elif o.get("amove"):
-                o["rk"] = RK["amove_move"]
-        sr = list(stepdata.step_rows(ep, od, n, True, src=True, fate=fates))
-        # the same rows with the clicks' world points
-        sw = list(stepdata.step_rows(ep, [{**o, "pos": o["wpos"]} if "wpos" in o else o for o in od], n))
-        assert [r[:4] for r in sr] == [r[:4] for r in sw], "build: world labels not the lane's"
-        sr = [r[:7] + w[4:6] + r[7:] for r, w in zip(sr, sw)]
-        a["S"] += sr
         clicks_all = demo.hero_clicks(orders)
-        ck_ = click_rows(ep, demo.ours, clicks_all, x["start"], x["start"] + sec, fates, in_od)
+        ck_ = click_rows(ep, demo.ours, clicks_all, x["start"], x["start"] + sec, {}, in_od)
         a["CK"] += ck_
         seen_them = set(u_step[(u_kind == 1) & (u_seen != 0)].tolist())  # steps they are seen (not remembered-row steps)
         for step in grounds[:, 1].tolist():
@@ -1003,31 +993,40 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             a["A"] += rows_at(ab, ep, step, demo.ours, 0, f["t"], hs[demo.ours][5])
             if step in seen_them and demo.them in hs:
                 a["A"] += rows_at(ab, ep, step, demo.them, 1, f["t"], hs[demo.them][5])
-        item_names = {ev[2]: ev[1] for slots in ab.isc.slots.get(demo.ours, {}).values() for ev in slots if ev[1] and ev[2] >= 0}  # item entity -> name
+        item_names = {ev[2]: ev[1] for slots in ab.isc.slots.get(demo.ours, {}).values() for ev in slots if ev[1] and ev[2] >= 0}
+        # orders.parquet: every raw hero order in 0..UNTIL (lossless; cleaning and 0.1 s dedupe run downstream)
         for o in od:
-            if o["ty"] not in CAST_TYPES:
-                continue
             step = int(round(o["dt"] / obs.STEP))
-            if step >= n:
-                continue
-            c_ = cast_cols(o, ab, demo.ours, demo.them, item_names, ids)
-            slot, name, hit = c_[0], c_[10], None if c_[2] else True
-            a["C"].append((ep, step, float(o["dt"]), o["ty"]) + c_[:8] + c_[8:10] + cast_src(o, clicks_all))
-            if o["ty"] == 5 and hit is not None and beh(name, ab.kvs) & BEH["VECTOR_TARGETING"]:  # vecs.parquet: pair with its vector order
-                v = o.get("_vec")
-                a["vec_casts"] = a.get("vec_casts", 0) + 1
-                if v is None or "pos" not in o:
-                    a["vec_unpaired"] = a.get("vec_unpaired", 0) + 1
-                else:
-                    a["VC"].append((ep, step, slot, AB_ID.get(name, 0), *(obs.i16(c) for c in (*o["pos"], *v["pos"])))
-                                   + tuple(obs.i16(c) for c in (*o["wpos"], *v["wpos"])))
-        # labels_all.parquet: every click's resolved label, and the inserted ones
-        held: dict = defaultdict(list)  # our item entity -> [(t0, t1, slot)] (item_obs.episode_rows' spans)
-        for sl_, evs in ab.isc.slots.get(demo.ours, {}).items():
-            for e0, e1 in zip(evs, evs[1:] + [None]):
-                if e0[1] and e0[2] >= 0:
-                    held[e0[2]].append((e0[0], e1[0] if e1 else 1e9, sl_))
-        a["LA"] += label_rows(ep, n, od, base, ck_, x["start"], lambda o: cast_cols(o, ab, demo.ours, demo.them, item_names, ids), held, CLEAN)
+            wup = int(windup_repeat(ab, demo.ours, o))
+            tgt = -2 if o.get("target") == "h" else int(o.get("target_ent", -1))
+            has_pos = int("pos" in o)
+            px, py = (obs.i16(o["pos"][0]), obs.i16(o["pos"][1])) if has_pos else (0, 0)
+            wpx, wpy = (obs.i16(o["wpos"][0]), obs.i16(o["wpos"][1])) if "wpos" in o else (0, 0)
+            slot, abid, is_it, ctgt, cpx, cpy, beh_v, iid = -1, 0, 0, -9, 0, 0, 0, 0
+            temp, tpx, tpy = 0, float("nan"), float("nan")
+            if o["ty"] in CAST_TYPES:
+                c_ = cast_cols(o, ab, demo.ours, demo.them, item_names, ids)
+                slot, abid, is_it, ctgt, cpx, cpy, beh_v, iid = c_[:8]
+                wpx, wpy = c_[8:10]
+                _, _, _, temp, tpx, tpy = cast_src(o, clicks_all)
+                if not wup and step < n and o["ty"] == 5 and not is_it and beh(c_[10], ab.kvs) & BEH["VECTOR_TARGETING"]:
+                    v = o.get("_vec")
+                    a["vec_casts"] = a.get("vec_casts", 0) + 1
+                    if v is None or "pos" not in o:
+                        a["vec_unpaired"] = a.get("vec_unpaired", 0) + 1
+                    else:
+                        a["VC"].append((ep, step, slot, AB_ID.get(c_[10], 0), *(obs.i16(c) for c in (*o["pos"], *v["pos"])))
+                                       + tuple(obs.i16(c) for c in (*o["wpos"], *v["wpos"])))
+            a["OD"].append((
+                ep, int(o["cid"]), step, float(o["dt"]), float(o["t_click"]),
+                int(o["ty"]), str(o["order"]), tgt, int(o.get("otgt", 0)),
+                px, py, wpx, wpy, has_pos,
+                int(o["rk"]), int(o["tc"]), int(o.get("nu", 0)), int(o.get("seq", 0)), wup,
+                slot, abid, is_it, ctgt, cpx, cpy, beh_v, iid, temp, float(tpx), float(tpy),
+            ))
+        # swings.parquet: lossless attack swings of our hero (downstream uses for amove / implicit attack labels)
+        for sw_t, sw_step, sw_tgt, sw_how in hero_swings(ab.lane_ev, demo.ours, ranged_of(ab.classes[demo.ours], ab.kvs), demo, x["start"], n):
+            a["SW"].append((ep, sw_t, sw_step, sw_tgt, sw_how))
         # kills.parquet: the episode's lane creep deaths (ent -1, no creep matched to the DEATH, is left out)
         for k_ in ab.kills:
             st_ = align_step(demo, x["start"], k_["t"]) if k_["ent"] >= 0 else None
@@ -1050,14 +1049,11 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         o = out / s
         o.mkdir(parents=True, exist_ok=True)
         pq.write_table(whole_units(a, ucols, us_, rune_row), o / "units.parquet", compression="zstd")
-        pq.write_table(pa.table({c: col for c, col in zip(scols, cols(a["S"], len(scols)))}, schema=ssch), o / "steps.parquet", compression="zstd")
         G = np.concatenate(a["G"]) if a["G"] else np.zeros((0, len(gcols)), np.int64)  # the episodes' ground arrays
         if G.shape[1] != len(gcols):
             raise ValueError(f"ground rows of {G.shape[1]} values for {len(gcols)} columns")
         pq.write_table(pa.table({c: pa.array(G[:, j], gsch.field(c).type) for j, c in enumerate(gcols)}, schema=gsch), o / "ground.parquet", compression="zstd")
         pq.write_table(pa.table({c: col for c, col in zip(ABIL_COLS, cols(a["A"], len(ABIL_COLS)))}, schema=asch), o / "abil.parquet", compression="zstd")
-        pq.write_table(pa.table({c: col for c, col in zip(ccols, cols(a["C"], len(ccols)))}, schema=csch), o / "casts.parquet", compression="zstd")
-        pq.write_table(pa.table({c: col for c, col in zip(MOD_COLS, cols(a["M"], len(MOD_COLS)))}, schema=msch), o / "mods.parquet", compression="zstd")
         isch = pa.schema([("ep", pa.int32()), ("kind", pa.int8()), ("a", pa.int16()), ("s0", pa.int16()), ("s1", pa.int16()), ("item", pa.int16()), ("charges", pa.uint16()), ("cd10", pa.int16())])
         pq.write_table(pa.table({f.name: col for f, col in zip(isch, cols(a["IR"], len(isch)))}, schema=isch), o / "items.parquet", compression="zstd")
         lsch = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("slot", pa.int8()), ("item", pa.int16())])
@@ -1072,24 +1068,22 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         pq.write_table(att_t, o / "attacks.parquet", compression="zstd")
         total_eps += len(a["E"])
         total_att += att_t.num_rows
-        # every hero click and what became of it (analysis; not read by the conversion's streams)
         pq.write_table(pa.table({f.name: col for f, col in zip(ksch_, cols(a["CK"], len(ksch_)))}, schema=ksch_), o / "clicks.parquet", compression="zstd")
-        lsch_ = pa.schema([(c, getattr(pa, t)()) for c, t in LABEL_FIELDS])  # every click's label (analysis; no stream reads it)
-        pq.write_table(pa.table({f.name: col for f, col in zip(lsch_, cols(a["LA"], len(lsch_)))}, schema=lsch_), o / "labels_all.parquet", compression="zstd")
+        pq.write_table(pa.table({f.name: col for f, col in zip(osch, cols(a["OD"], len(osch)))}, schema=osch), o / "orders.parquet", compression="zstd")
+        pq.write_table(pa.table({f.name: col for f, col in zip(swsch, cols(a["SW"], len(swsch)))}, schema=swsch), o / "swings.parquet", compression="zstd")
         isch_ = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int16()), ("mod", pa.int16()), ("ix", pa.int32()),
-                           ("age", pa.int16()), ("rem", pa.int16()), ("st", pa.int16())])  # each modifier instance (no stream reads it)
+                           ("age", pa.int16()), ("rem", pa.int16()), ("st", pa.int16())])
         pq.write_table(pa.table({f.name: col for f, col in zip(isch_, cols(a["MI"], len(isch_)))}, schema=isch_), o / "mods_inst.parquet", compression="zstd")
         (o / "episodes.json").write_text(json.dumps(a["E"]))
-        (o / "flags").write_text(f"dotaparse.build: whole games true 0-{UNTIL:.0f} s from the horn, both mid sides, abil + casts tables, wind-up repeat casts and attack repeats dropped; mods (dotabc modifier vocabulary), units.rngb, items + item_labels (item_obs)\n"
-                                 + "whole game: world columns, fog memory, vitals, rune spots, pickups as attacks\n"
-                                 + f"clean: {','.join(r for r in clean_labels.RULES if r in CLEAN)} (dotaparse.clean_labels); {json.dumps(dict(sorted(a.get('clean', {}).items())))}\n")
-        (o / "skipped_games.json").write_text(json.dumps(skipped) + "\n")  # the games left out, by reason, over both splits
-        vocab.write(o)  # the vocabularies' hash: the conversion and the trainer refuse data built with another
+        (o / "flags").write_text(f"dotaparse.build: lossless whole games true 0-{UNTIL:.0f} s from the horn, both mid sides, orders + swings + mods_inst + attacks\n")
+        (o / "skipped_games.json").write_text(json.dumps(skipped) + "\n")
+        vocab.write(o)
         line = (f"{s}: {len(a['E'])} episodes ({a['skipped']} empty episodes skipped), {sum(e['steps'] for e in a['E'])} steps, "
-                f"{a['nU'] + sum(len(f) for f in a['FOG']) + sum(r[2].size // 3 for r in a['RUNE'])} unit rows, {len(a['S'])} labelled, {len(a['A'])} ability rows, {len(a['C'])} casts, {len(a['M'])} modifier rows, {len(a['IR'])} item spans, {len(a['IL'])} item uses ({a.get('windup_repeats', 0)} wind-up repeat clicks, {a.get('attack_repeats', 0)} attack repeat clicks dropped)" + f"; games skipped {skipped}"
-                + f"; vector casts {a.get('vec_casts', 0)} ({a.get('vec_unpaired', 0)} without a vector order: no vecs row)"
-                + f"; {a.get('fog_rows', 0)} fog rows, {a.get('pickups', 0)} rune pickup clicks as attacks"
-                + f"; clean {sorted(CLEAN)}: {dict(sorted(a.get('clean', {}).items()))}")
+                f"{a['nU'] + sum(len(f) for f in a['FOG']) + sum(r[2].size // 3 for r in a['RUNE'])} unit rows, {len(a['OD'])} raw orders, "
+                f"{len(a['SW'])} swings, {len(a['A'])} ability rows, {len(a['MI'])} modifier instances, {len(a['IR'])} item spans, "
+                f"{len(a['IL'])} item uses; games skipped {skipped}; vector casts {a.get('vec_casts', 0)} "
+                f"({a.get('vec_unpaired', 0)} without a vector order: no vecs row); {a.get('fog_rows', 0)} fog rows, "
+                f"{a.get('pickups', 0)} rune pickup clicks as attacks")
         out_lines.append(line)
         if not quiet:
             print(line)
