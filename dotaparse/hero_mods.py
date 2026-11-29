@@ -91,13 +91,6 @@ class ItemsFile:
         """The parsed lines of exactly one kind (b"u" does not include b"uc"), in file order."""
         return [d for _, d in self._kind(kind)] if kind in self._raw else []
 
-    def lines(self, *prefixes: bytes) -> list[dict]:
-        """The parsed lines whose kind starts with one of the prefixes (b"i" takes i and i2), in file order."""
-        ks = sorted(k for k in self._raw if k and any(k.startswith(p) for p in prefixes))
-        if len(ks) == 1:
-            return [d for _, d in self._kind(ks[0])]
-        return [d for _, d in sorted((x for k in ks for x in self._kind(k)), key=lambda x: x[0])]
-
 
 class Side:
     """One game's modifiers and range items.
@@ -126,7 +119,7 @@ class Side:
         self.seg, self.offset = self.inst.seg, self.inst.offset
         slots: dict[tuple, tuple] = {}
         self.items: dict[int, list] = defaultdict(list)
-        for d in src.lines(b"i"):
+        for d in src.exact(b"i"):
             if d["s"] >= MAIN:
                 continue
             t, key = d["t"], (d["e"], d["s"])
@@ -233,7 +226,7 @@ class Instances:
                 if log is not None:
                     log.append((key[0], key[1], v[1], v[6], t, why))
 
-        for d in src.lines(b"m"):
+        for d in src.exact(b"m"):
             t, key = d["t"], (d["e"], d["ix"])
             prev = open_.get(key)
             if d["a"] != 1:

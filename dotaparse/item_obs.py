@@ -57,7 +57,7 @@ class Sidecar:
         self.mm: dict[int, list] = defaultdict(list)
         want = set(EFFECTS.values())
         src = src or ItemsFile(path)
-        for d in src.lines(b"i"):  # each kind feeds its own state, so kinds are read one at a time, each in file order
+        for d in src.exact(b"i"):  # (not i2: a lone i2 line would empty the slot) each kind feeds its own state, so kinds are read one at a time, each in file order
             if d["s"] < SLOTS:
                 self.slots[d["e"]][d["s"]].append((d["t"], d.get("n"), d.get("id", -1), d.get("c", 0), d.get("cd", 0.0)))
         inst = Instances(src, names=want)
@@ -74,7 +74,7 @@ class Sidecar:
         for e in self.effects:
             for v in self.effects[e].values():
                 v.sort()
-        for d in src.lines(b"r"):
+        for d in src.exact(b"r"):
             self.mm[d["e"]].append((d["t"], d["mm"]))
 
 

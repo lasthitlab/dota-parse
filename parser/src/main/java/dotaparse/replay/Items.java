@@ -42,9 +42,8 @@ import java.util.Map;
  *    i2  a slot's secondary state changed: {"k":"i2","t","e","s","id","c2","tg"}: c2 secondary charges (e.g. the ward
  *        dispenser's sentries), tg toggle state (1/0). A kind of its own, so the i lines are unchanged by it.
  *    bs  a bottle's stored rune changed: {"k":"bs","t","e","s","id","sr"}: sr m_iStoredRuneType (-1 none). Also a kind
- *        of its own; bottling a rune refills the charges, which gives an i line as well. Its name deliberately does not
- *        start with "i": item_obs and hero_mods take every line starting {"k":"i as a slot line (an i2 line included,
- *        which is harmless because the i line after it in the same poll restores the slot).
+ *        of its own; bottling a rune refills the charges, which gives an i line as well. item_obs and hero_mods read
+ *        exactly the i kind as slot lines.
  *    m   a modifier added (or updated: stacks, refresh) or removed on a hero, a lane creep near mid (Lane.nearMid) or a
  *        tower: {"k":"m","t","e","u","a","n","ix","d","ct","st","ca","ab","lv"}: u the unit kind (h, c, t), a 1 added /
  *        0 removed, n modifier name, ix its index on the unit (a removal names it), then for an addition only: d

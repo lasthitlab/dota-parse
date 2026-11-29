@@ -287,8 +287,7 @@ toggle state (1/0). It is a kind of its own, so the `i` lines are unchanged by i
 ### bs: a bottle's stored rune changed
 
 `{"k":"bs","t","e","s","id","sr"}`: `sr` is `m_iStoredRuneType` (-1 none). Bottling a rune refills the charges, which
-gives an `i` line as well. Its name deliberately does not start with `i`: the readers take every kind starting with
-`i` as a slot line.
+gives an `i` line as well. The readers take exactly the `i` kind as slot lines (not `i2` or `bs`).
 
 ### m: a modifier added, updated or removed
 
