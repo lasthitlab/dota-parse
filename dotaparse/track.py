@@ -775,7 +775,7 @@ def write_store(
     }
     meta = {
         "input": {
-            "vocab": vocab.content(),
+            "vocab": vocab.vocab_hash(),
             "layout_version": STORED_LAYOUT,
             "producer": producer(),
         },
@@ -874,7 +874,7 @@ def merge(out: str | Path, shards: Sequence[str | Path]) -> dict[str, Any]:
     nb = sum((out / f"{nm}.bin").stat().st_size for nm in file_names)
     Tg = max(m["Tg"] for m in ms)
     meta: dict[str, Any] = {
-        "input": {**ms[0]["input"], "producer": producer()},
+        "input": {**ms[0]["input"], "vocab": vocab.vocab_hash(), "producer": producer()},
         "T": ms[0]["T"],
         "Tg": Tg,
         "E": ne,
