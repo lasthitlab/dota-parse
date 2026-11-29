@@ -177,6 +177,21 @@ def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     return {"id": gid, "fail": fail, "m": m}
 
 
+def pack_membership(recs: list[dict], d: Path, pack_name: str = "") -> dict:
+    """Check pack-level file membership (duplicate ids, missing/extra raw files) without reading file contents."""
+    ids = [g["id"] for g in recs]
+    have = {p.name.split(".")[0] for p in d.iterdir() if p.name.endswith(".jsonl")}
+    lane = {int(x) for x in have if (d / f"{x}.jsonl").exists()}
+    items = {int(x) for x in have if (d / f"{x}.items.jsonl").exists()}
+    abil = {int(p.name.split(".")[0]) for p in d.iterdir() if p.name.endswith(".abil.jsonl")}
+    want = set(ids)
+    out = {"pack": pack_name, "games": len(ids), "dup_ids": len(ids) - len(want),
+           "lane_extra": len(lane - want), "lane_missing": len(want - lane), "items_missing": len(want - items), "items_extra": len(items - want),
+           "abil_missing": len(want - abil), "abil_extra": len(abil - want)}
+    out["fail"] = [k for k in ("dup_ids", "lane_extra", "lane_missing", "items_missing", "items_extra", "abil_missing", "abil_extra") if out[k]]
+    return out
+
+
 def pack(manifest: Path, d: Path, until: float) -> None:
     """Check one pack: print a JSON line per game (game()'s result plus its manifest fields), then the pack's line.
 
@@ -186,22 +201,13 @@ def pack(manifest: Path, d: Path, until: float) -> None:
         until: the end of the checked span, in seconds.
     """
     man = json.loads(manifest.read_text())
-    ids = [g["id"] for g in man["games"]]
-    have = {p.name.split(".")[0] for p in d.iterdir() if p.name.endswith(".jsonl")}
-    lane = {int(x) for x in have if (d / f"{x}.jsonl").exists()}
-    items = {int(x) for x in have if (d / f"{x}.items.jsonl").exists()}
-    abil = {int(p.name.split(".")[0]) for p in d.iterdir() if p.name.endswith(".abil.jsonl")}
     parsed = {p["id"]: p for p in man.get("parsed", [])}
-    want = set(ids)
-    out = {"pack": man.get("pack", manifest.stem), "games": len(ids), "dup_ids": len(ids) - len(want),
-           "lane_extra": len(lane - want), "lane_missing": len(want - lane), "items_missing": len(want - items), "items_extra": len(items - want),
-           "abil_missing": len(want - abil), "abil_extra": len(abil - want),
-           "parsed": [[p["id"], p["pair"]] for p in parsed.values()]}  # the manifest's parse ledger, passed through (a game may have been parsed while its pack was still open)
+    out = pack_membership(man["games"], d, man.get("pack", manifest.stem))
+    out["parsed"] = [[p["id"], p["pair"]] for p in parsed.values()]
     for g in man["games"]:
         r = game(d, g["id"], g["pair"], until, g["build"])
         r["pair"] = g["pair"]; r["pack"] = out["pack"]; r["start_time"] = g.get("start_time"); r["rank"] = g.get("rank")
         print(json.dumps(r), flush=True)
-    out["fail"] = [k for k in ("dup_ids", "lane_extra", "lane_missing", "items_missing", "items_extra", "abil_missing", "abil_extra") if out[k]]
     print(json.dumps(out), flush=True)
 
 

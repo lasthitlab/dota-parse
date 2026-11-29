@@ -311,7 +311,7 @@ VEC_ORDER, VEC_PAIR_S = 30, 0.25  # DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION; its 
 WHOLE_UCOLS = obs.WORLD_COLS + ("fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")
 WHOLE_GCOLS = tuple(f"w{i}" for i in range(32)) + ("tod", "alive")
 CLEAN = frozenset(clean_labels.RULES)  # every cleaning rule (module docstring)
-LANE_SKIP = frozenset({b"b", b"lh", b"wv", b"d"})  # lane line kinds the build never reads, so lane.load does not parse them
+LANE_SKIP = frozenset({b"lh", b"wv"})  # lane line kinds neither build nor attacks reads, so lane.load skips them
 
 
 def ranged_of(cls: str, kvs: str) -> bool | None:
@@ -652,7 +652,8 @@ def clock_ok(frames: list[dict]) -> bool:
     return all(b > a for a, b in zip(t, t[1:]))
 
 
-def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset(), skipped: dict | None = None):
+def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset(), skipped: dict | None = None,
+             recs: list[dict] | None = None):
     """Yield the episodes of the packs' games.
 
     Args:
@@ -660,19 +661,21 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
         heroes: keep only games with one of these heroes in the pair, and only their sides; None for all.
         exclude: game ids to skip (datacheck's failures).
         skipped: counts of skipped games by reason ("excluded", "clock", "horn_origin"), updated in place.
+        recs: optional game records list; when given, reads those games from dirs[0] without a manifest file.
 
     Yields:
         (x, demo, orders, ab) per episode: x the episode's fields (id, start, match, pov, hero, them, fold, split, horn
         fields), demo its obs.Demo, orders the lane file's orders, ab the game's Abil with the game's other readers
-        attached (side, isc, lane_bits, runes, vit, kills; with cleaning lane_ev, classes, hev).
+        attached (side, isc, lane_bits, runes, vit, kills, att_lane, att_pairs, att_stats; lane_ev, classes, hev).
 
     Raises:
         ValueError: a manifest pair whose heroes are not in the lane file.
     """
+    from dotaparse import attacks as attacks_mod
     skipped = {} if skipped is None else skipped
-    for d in dirs:
-        man = json.loads((d / "manifest").read_text())
-        for g in man["games"]:
+    sources = [(dirs[0], recs)] if recs is not None else [(d, json.loads((d / "manifest").read_text())["games"]) for d in dirs]
+    for d, games_list in sources:
+        for g in games_list:
             pair = {int(k): v for k, v in g["pair"].items()}
             if heroes and not (set(pair.values()) & heroes):
                 continue
@@ -712,6 +715,9 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             ab.spots, ab.kvs = spots[0], kvs  # the power spots' (x, y, z), for their rows; the KV set
             ab.runes, ab.vit = rune_obs.Runes(items_p, spots, isrc), Vitals(items_p, isrc)
             ab.kills = data["ev"].get("k", [])  # for kills.parquet
+            # attack targets computed once per game from the already-parsed lane data (shared by both POVs)
+            ab.att_lane = attacks_mod.from_lane_data(data)
+            ab.att_pairs, ab.att_stats = attacks_mod.attacks(ab.att_lane, vocab.game(kvs)["melee"])
             # what clean_labels needs for each hero's swings and releases (built lazily per hero)
             ab.lane_ev, ab.classes, ab.hev = data["ev"], {e: h["class"] for e, h in data["heroes"].items()}, {}
             split, fold = split_of(g["id"])
@@ -784,21 +790,33 @@ def cols(rows: list[tuple], n: int) -> list:
     return out
 
 
-def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset()) -> None:
-    """Build the tables of the module docstring into out/train and out/test.
+def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset(),
+          recs: list[dict] | None = None, quiet: bool = False) -> dict:
+    """Build the tables of the module docstring (including attacks.parquet) into out/train and out/test.
 
     Args:
         out: the output directory.
         dirs: pack directories.
         heroes: keep only games with one of these heroes, and only their sides; None for all.
         exclude: game ids to skip.
+        recs: optional game records list (reads from dirs[0] without a manifest file).
+        quiet: suppress stdout summary prints (still returned in result["out"]).
     """
     import gc
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from dotaparse import stepdata
+    from dotaparse import attacks as attacks_mod, stepdata
     from dotaparse.vocab import load_ids
+    was_gc = gc.isenabled()
     gc.disable()  # a pack's ~1M parsed JSON objects make the cyclic GC rescan the growing heap; the build creates no cycles
+    try:
+        return _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids)
+    finally:
+        if was_gc:
+            gc.enable()
+
+
+def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids) -> dict:
     us_, ss, gs = stepdata.schemas()
     us_ = pa.schema(list(us_) + [pa.field("act", pa.int16()), pa.field("lage", pa.uint8()), pa.field("inc", pa.uint8()),
                                  pa.field("sp", pa.uint8()), pa.field("sx", pa.int16()), pa.field("sy", pa.int16())]
@@ -838,11 +856,13 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
                        pa.field("fate", u8t), pa.field("units", pa.list_(pa.int32()))])
     vcols = VEC_COLS
     vsch = pa.schema([pa.field(c, pa.int32() if c == "ep" else pa.int16()) for c in vcols])
-    acc = {s: {"U": [], "G": [], "S": [], "A": [], "C": [], "E": [], "M": [], "IR": [], "IL": [], "RUNE": [], "XW": [], "FOG": [], "K": [], "VC": [], "CK": [], "LA": [], "MI": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
+    acc = {s: {"U": [], "G": [], "S": [], "A": [], "C": [], "E": [], "M": [], "IR": [], "IL": [], "RUNE": [], "XW": [], "FOG": [], "K": [], "VC": [], "CK": [], "LA": [], "MI": [], "ATT": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
     ist: dict = defaultdict(int)
     skipped: dict = {}
     bd_game: list = [None, None]
-    for x, demo, orders, ab in episodes(dirs, heroes, exclude, skipped):
+    att_seen: set = set()
+    att_stats: Counter = Counter()
+    for x, demo, orders, ab in episodes(dirs, heroes, exclude, skipped, recs=recs):
         a = acc[x["split"]]
         ep = len(a["E"])
         U, grounds, n = demo.episode(ep, x["start"], sec)
@@ -1014,8 +1034,18 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
             if st_ is not None and st_ < n:
                 a["K"].append((ep, st_, k_["ent"], int(k_["team"] == demo.us), 1 if k_["kent"] == demo.ours else 2 if k_["kent"] == demo.them else 0,
                                int(k_["kteam"] == k_["team"]), int(k_["inf"] == "dota_unknown")))
-        a["E"].append({"ep": ep, "lane": x["id"], "match": x["match"], "steps": n,
-                       **{k: x[k] for k in ("pov", "hero", "them", "fold", "split", "true_start_s", "offset_s", "clock_basis") if k in x}})
+        ep_rec = {"ep": ep, "lane": x["id"], "match": x["match"], "steps": n,
+                  **{k: x[k] for k in ("pov", "hero", "them", "fold", "split", "true_start_s", "offset_s", "clock_basis") if k in x}}
+        a["E"].append(ep_rec)
+        a["ATT"] += attacks_mod.game_rows(ep, ep_rec, ab.att_lane, ab.att_pairs)
+        if x["match"] not in att_seen:
+            att_seen.add(x["match"])
+            for k_, v_ in ab.att_stats.items():
+                att_stats[k_] += v_
+    out_lines: list[str] = []
+    total_eps = 0
+    total_att = 0
+    atts_sch = pa.schema([("ep", pa.int32()), ("s0", pa.int16()), ("s1", pa.int16()), ("att", pa.int32()), ("tgt", pa.int32()), ("how", pa.int8())])
     for s, a in acc.items():
         o = out / s
         o.mkdir(parents=True, exist_ok=True)
@@ -1035,6 +1065,13 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         ksch = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int32())] + [(c, pa.int8()) for c in ("own", "who", "deny", "rclick")])
         pq.write_table(pa.table({f.name: col for f, col in zip(ksch, cols(a["K"], len(ksch)))}, schema=ksch), o / "kills.parquet", compression="zstd")
         pq.write_table(pa.table({c: col for c, col in zip(vcols, cols(a["VC"], len(vcols)))}, schema=vsch), o / "vecs.parquet", compression="zstd")
+        # attacks.parquet sorted by (ep, s0), identical to attacks.merge
+        att_t = pa.table({f.name: pa.array(col, f.type) for f, col in zip(atts_sch, cols(a["ATT"], len(atts_sch)))}, schema=atts_sch)
+        if att_t.num_rows:
+            att_t = att_t.take(np.lexsort((att_t["s0"].to_numpy(), att_t["ep"].to_numpy())))
+        pq.write_table(att_t, o / "attacks.parquet", compression="zstd")
+        total_eps += len(a["E"])
+        total_att += att_t.num_rows
         # every hero click and what became of it (analysis; not read by the conversion's streams)
         pq.write_table(pa.table({f.name: col for f, col in zip(ksch_, cols(a["CK"], len(ksch_)))}, schema=ksch_), o / "clicks.parquet", compression="zstd")
         lsch_ = pa.schema([(c, getattr(pa, t)()) for c, t in LABEL_FIELDS])  # every click's label (analysis; no stream reads it)
@@ -1048,11 +1085,15 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
                                  + f"clean: {','.join(r for r in clean_labels.RULES if r in CLEAN)} (dotaparse.clean_labels); {json.dumps(dict(sorted(a.get('clean', {}).items())))}\n")
         (o / "skipped_games.json").write_text(json.dumps(skipped) + "\n")  # the games left out, by reason, over both splits
         vocab.write(o)  # the vocabularies' hash: the conversion and the trainer refuse data built with another
-        print(f"{s}: {len(a['E'])} episodes ({a['skipped']} empty episodes skipped), {sum(e['steps'] for e in a['E'])} steps, "
-              f"{a['nU'] + sum(len(f) for f in a['FOG']) + sum(r[2].size // 3 for r in a['RUNE'])} unit rows, {len(a['S'])} labelled, {len(a['A'])} ability rows, {len(a['C'])} casts, {len(a['M'])} modifier rows, {len(a['IR'])} item spans, {len(a['IL'])} item uses ({a.get('windup_repeats', 0)} wind-up repeat clicks, {a.get('attack_repeats', 0)} attack repeat clicks dropped)" + f"; games skipped {skipped}"
-              + f"; vector casts {a.get('vec_casts', 0)} ({a.get('vec_unpaired', 0)} without a vector order: no vecs row)"
-              + f"; {a.get('fog_rows', 0)} fog rows, {a.get('pickups', 0)} rune pickup clicks as attacks"
-              + f"; clean {sorted(CLEAN)}: {dict(sorted(a.get('clean', {}).items()))}")
+        line = (f"{s}: {len(a['E'])} episodes ({a['skipped']} empty episodes skipped), {sum(e['steps'] for e in a['E'])} steps, "
+                f"{a['nU'] + sum(len(f) for f in a['FOG']) + sum(r[2].size // 3 for r in a['RUNE'])} unit rows, {len(a['S'])} labelled, {len(a['A'])} ability rows, {len(a['C'])} casts, {len(a['M'])} modifier rows, {len(a['IR'])} item spans, {len(a['IL'])} item uses ({a.get('windup_repeats', 0)} wind-up repeat clicks, {a.get('attack_repeats', 0)} attack repeat clicks dropped)" + f"; games skipped {skipped}"
+                + f"; vector casts {a.get('vec_casts', 0)} ({a.get('vec_unpaired', 0)} without a vector order: no vecs row)"
+                + f"; {a.get('fog_rows', 0)} fog rows, {a.get('pickups', 0)} rune pickup clicks as attacks"
+                + f"; clean {sorted(CLEAN)}: {dict(sorted(a.get('clean', {}).items()))}")
+        out_lines.append(line)
+        if not quiet:
+            print(line)
+    return {"out": out_lines, "G": total_eps, "attacks_rows": total_att, "attacks_stats": dict(att_stats)}
 
 
 def main(argv: list[str] | None = None) -> None:

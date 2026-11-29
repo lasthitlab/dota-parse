@@ -97,6 +97,19 @@ def read_lane(p: Path) -> dict:
     return L
 
 
+def from_lane_data(data: dict) -> dict:
+    """Build read_lane()'s dict directly from lane.load()'s already-parsed output (zero re-read)."""
+    ev = data["ev"]
+    return {
+        "f": data["frames"],
+        "hero": data["heroes"],
+        "a": [r for r in ev.get("a", []) if r["act"] in ATTACK_ACTS],
+        "b": ev.get("b", []),
+        "p": [r for r in ev.get("p", []) if r["atk"]],
+        "d": [r for r in ev.get("d", []) if r["type"] == "DAMAGE" and r["inf"] == "dota_unknown" and r["att"].startswith(HERO_PREFIX)],
+    }
+
+
 def attacks(L: dict, melee: dict) -> tuple[list[tuple], dict]:
     """Apply the four rules to one game.
 
