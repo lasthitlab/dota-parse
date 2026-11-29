@@ -123,41 +123,77 @@ def attacks(L: dict, melee: dict) -> tuple[list[tuple], dict]:
     """
     MELEE_R, MELEE_REACH = float(melee["radius"]), float(melee["reach"])
     F = L["f"]; ft = [f["t"] for f in F]; hteam = {e: h["team"] for e, h in L["hero"].items()}
-    def frame_before(t): return F[max(bisect.bisect_right(ft, t + 1e-4) - 1, 0)]
-    def units(f):  # ent -> (kind, team, x, y)
-        U = {c[0]: ("creep_" + c[2], c[1], c[3], c[4]) for c in f["c"]}
-        for h in f["h"]: U[h[0]] = ("hero", hteam.get(h[0]), h[1], h[2])
-        for w in f["tw"]: U[w[0]] = ("tower", w[1], w[2], w[3])
+    u_cache: dict[int, dict] = {}
+    yaw_cache: dict[int, dict] = {}
+
+    def frame_idx_before(t):
+        return max(bisect.bisect_right(ft, t + 1e-4) - 1, 0)
+
+    def units_at(fi: int):  # ent -> (kind, team, x, y)
+        U = u_cache.get(fi)
+        if U is None:
+            f = F[fi]
+            U = {c[0]: ("creep_" + c[2], c[1], c[3], c[4]) for c in f["c"]}
+            for h in f["h"]: U[h[0]] = ("hero", hteam.get(h[0]), h[1], h[2])
+            for w in f["tw"]: U[w[0]] = ("tower", w[1], w[2], w[3])
+            u_cache[fi] = U
         return U
+
+    def yaws_at(fi: int):
+        Y = yaw_cache.get(fi)
+        if Y is None:
+            Y = {c[0]: c[8] for c in F[fi]["c"]}
+            yaw_cache[fi] = Y
+        return Y
+
     A = sorted(L["a"], key=lambda a: a["t"])
     a_start = np.array([a["t"] for a in A]); a_land = np.array([a["t"] + a["cp"] / max(a["rate"], 1e-3) for a in A]); a_ent = np.array([a["e"] for a in A], np.int64)
-    by_ent = defaultdict(list)
-    for i, a in enumerate(A): by_ent[a["e"]].append(i)
+    a_start_l = a_start.tolist(); a_land_l = a_land.tolist(); a_ent_l = a_ent.tolist()
+    by_ent: dict[int, list[int]] = defaultdict(list)
+    by_ent_t: dict[int, list[float]] = defaultdict(list)
+    for i, a in enumerate(A):
+        e = a["e"]
+        by_ent[e].append(i)
+        by_ent_t[e].append(a_start_l[i])
     lo = np.argsort(a_land); land_s = a_land[lo]
+    lo_l = lo.tolist()
     hero_hit_ticks = {round(d["t"] * 30) for d in L["d"]}
     out, st = [], defaultdict(int)
-    def end_of(i_or_ent, t0):  # the next attack start of that attacker after t0, capped
-        e = i_or_ent; nx = [a_start[j] for j in by_ent.get(e, []) if a_start[j] > t0 + 1e-3]
-        return min([t0 + ATTACK_HOLD] + nx[:1])
+
+    def end_of(e: int, t0: float) -> float:  # the next attack start of that attacker after t0, capped
+        ts = by_ent_t.get(e)
+        if not ts:
+            return t0 + ATTACK_HOLD
+        idx = bisect.bisect_right(ts, t0 + 1e-3)
+        return min(t0 + ATTACK_HOLD, ts[idx]) if idx < len(ts) else t0 + ATTACK_HOLD
+
     # projectiles
     for p in L["p"]:
-        js = [j for j in by_ent.get(p["src"], []) if abs(a_land[j] - p["t"]) <= 2 * TICK + 1e-3]
-        t0 = a_start[js[-1]] if js else p["t"]; st["projectile, start from its animation" if js else "projectile, start at the launch"] += 1
+        pt = p["t"]
+        js = [j for j in by_ent.get(p["src"], ()) if abs(a_land_l[j] - pt) <= 2 * TICK + 1e-3]
+        t0 = a_start_l[js[-1]] if js else pt; st["projectile, start from its animation" if js else "projectile, start at the launch"] += 1
         out.append((t0, end_of(p["src"], t0), p["src"], p["tgt"], 1))
     # melee: candidates per impact, then the greedy one-to-one assignment
     imp = []
     for b in L["b"]:
-        f = frame_before(b["t"]); U = units(f); T = U.get(b["e"])
+        bt = b["t"]; be = b["e"]
+        U = units_at(frame_idx_before(bt)); T = U.get(be)
         if T is None: continue
-        j0, j1 = np.searchsorted(land_s, b["t"] - 2 * TICK - 1e-3), np.searchsorted(land_s, b["t"] + 2 * TICK + 1e-3)
+        j0, j1 = int(np.searchsorted(land_s, bt - 2 * TICK - 1e-3)), int(np.searchsorted(land_s, bt + 2 * TICK + 1e-3))
         cs = {}
+        bnx, bny = b["nx"], b["ny"]
+        bt30 = round(bt * 30)
+        hero_hit_ok = None
         for jj in range(j0, j1):
-            j = int(lo[jj]); e = int(a_ent[j]); c = U.get(e)
-            if c is None or e == b["e"] or c[0] not in ("creep_m", "hero") or (c[1] is not None and c[1] == T[1]): continue
+            j = lo_l[jj]; e = a_ent_l[j]; c = U.get(e)
+            if c is None or e == be or c[0] not in ("creep_m", "hero") or (c[1] is not None and c[1] == T[1]): continue
             dx, dy = c[2] - T[2], c[3] - T[3]; r = math.hypot(dx, dy) or 1.0
-            if r > MELEE_R or (dx * b["nx"] + dy * b["ny"]) / r >= -0.8: continue
-            if c[0] == "hero" and not any(round(b["t"] * 30) + d in hero_hit_ticks for d in range(-2, 3)): continue
-            off = round((b["t"] - a_land[j]) * 30)
+            if r > MELEE_R or (dx * bnx + dy * bny) / r >= -0.8: continue
+            if c[0] == "hero":
+                if hero_hit_ok is None:
+                    hero_hit_ok = any(bt30 + d in hero_hit_ticks for d in range(-2, 3))
+                if not hero_hit_ok: continue
+            off = round((bt - a_land_l[j]) * 30)
             cs[j] = (0 if off == 0 else 1 if off == 2 else 3) + r / 1000 + (1 if r > MELEE_REACH else 0)
         imp.append((b, cs))
     pairs = sorted((c, i, j) for i, (_, cs) in enumerate(imp) for j, c in cs.items())
@@ -166,27 +202,33 @@ def attacks(L: dict, melee: dict) -> tuple[list[tuple], dict]:
         if i in ai or j in aj: continue
         ai[i] = j; aj.add(j)
     for i, j in ai.items():
-        b = imp[i][0]; t0 = float(a_start[j]); out.append((t0, end_of(int(a_ent[j]), t0), int(a_ent[j]), b["e"], 0))
+        b = imp[i][0]; t0 = a_start_l[j]; out.append((t0, end_of(a_ent_l[j], t0), a_ent_l[j], b["e"], 0))
     # melee creep swings with no impact matched (no blood impact for every hit: one per target and tick, some none): the
     # nearest enemy unit in front (<= FRONT_DEG, <= FRONT_R)
-    mel = {}
+    mel = set()
     for f in F:
         for c in f["c"]:
-            if c[2] == "m": mel[c[0]] = True
-    got = {(round(float(a_start[j]), 4), int(a_ent[j])) for j in ai.values()}; nf = 0
+            if c[2] == "m": mel.add(c[0])
+    got = {(round(a_start_l[j], 4), a_ent_l[j]) for j in ai.values()}; nf = 0
     for j in range(len(A)):
-        e = int(a_ent[j])
-        if e not in mel or (round(float(a_start[j]), 4), e) in got: continue
-        U = units(frame_before(float(a_start[j]))); me = U.get(e)
+        e = a_ent_l[j]; t0 = a_start_l[j]
+        if e not in mel or (round(t0, 4), e) in got: continue
+        fi = frame_idx_before(t0)
+        U = units_at(fi); me = U.get(e)
         if me is None: continue
-        yaw = next((c[8] for c in frame_before(float(a_start[j])).get("c", []) if c[0] == e), None)
+        yaw = yaws_at(fi).get(e)
         best = None
+        mx, my, mteam = me[2], me[3], me[1]
         for o, u in U.items():
-            if o == e or u[1] == me[1]: continue
-            r = math.hypot(u[2] - me[2], u[3] - me[3]); da = abs((math.degrees(math.atan2(u[3] - me[3], u[2] - me[2])) - yaw + 180) % 360 - 180)
-            if r < FRONT_R and da < FRONT_DEG and (best is None or r < best[0]): best = (r, o)
+            if o == e or u[1] == mteam: continue
+            dx, dy = u[2] - mx, u[3] - my
+            if abs(dx) >= FRONT_R or abs(dy) >= FRONT_R: continue
+            r = math.hypot(dx, dy)
+            if r >= FRONT_R: continue
+            da = abs((math.degrees(math.atan2(dy, dx)) - yaw + 180) % 360 - 180)
+            if da < FRONT_DEG and (best is None or r < best[0]): best = (r, o)
         if best is not None:
-            t0 = float(a_start[j]); out.append((t0, end_of(e, t0), e, best[1], 3)); nf += 1
+            out.append((t0, end_of(e, t0), e, best[1], 3)); nf += 1
     st["melee swings filled by the front rule"] = nf
     st["impacts on frame units"] = len(imp); st["impacts matched to a melee attack"] = len(ai)
     st["impacts with no melee candidate (ranged hits)"] = sum(1 for _, cs in imp if not cs)

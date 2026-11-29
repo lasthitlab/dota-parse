@@ -52,6 +52,7 @@ public class Abilities {
     private Entity rules;
     private final GameClock clock = new GameClock();
     private Context ctx;
+    private StringTable entityNamesTable;
     private int lastHeroScan = -1000;
     boolean stopped;
 
@@ -62,8 +63,8 @@ public class Abilities {
     private final Map<DTClass, FieldPath[]> fps = new IdentityHashMap<>();
 
     private static final class Slot {
-        int handle = NONE; String name; int[] state; float cd, cdAt;
-        int readVer = -1; int[] rv; float rcd, rcr, rcs;  // the ability's values at its last read, and its entity's version then
+        int handle = NONE; String name; int[] state = new int[9]; boolean hasState; float cd, cdAt;
+        int readVer = -1; final int[] rv = new int[9]; float rcd, rcr, rcs;  // the ability's values at its last read, and its entity's version then
         Entity a; FieldPath[] f; int aVer = -1;  // the slot's ability entity as last looked up by its handle, and its index's version then
         boolean quiet;  // its last tick wrote nothing with cd 0 and none predicted: so every tick until its handle or entity changes
     }
@@ -91,6 +92,7 @@ public class Abilities {
 
     @OnEntityUpdated
     public void onUpdated(Context c, Entity e, FieldPath[] changed, int n) {
+        if (e == rules) clock.dirty();
         int ix = e.getIndex();
         ver[ix]++;
         Hero h = heroAt[ix];
@@ -155,9 +157,9 @@ public class Abilities {
     private static int b0(Object o) { return Boolean.TRUE.equals(o) ? 1 : 0; }
 
     private String name(Entity a, FieldPath[] f) {
-        StringTable names = ctx.getProcessor(StringTables.class).forName("EntityNames");
+        if (entityNamesTable == null && ctx != null) entityNamesTable = ctx.getProcessor(StringTables.class).forName("EntityNames");
         int i = i0(get(a, f, 12));
-        return names == null || i < 0 ? "?" : names.getNameByIndex(i);
+        return entityNamesTable == null || i < 0 ? "?" : entityNamesTable.getNameByIndex(i);
     }
 
     @OnTickEnd
@@ -202,21 +204,22 @@ public class Abilities {
                     });
                     s.a = a; s.f = f; s.aVer = ver[a.getIndex()];
                 }
-                if (handle != s.handle) { s.handle = handle; s.name = name(a, f); s.state = null; s.readVer = -1; }
+                if (handle != s.handle) { s.handle = handle; s.name = name(a, f); s.hasState = false; s.readVer = -1; }
                 int aver = ver[a.getIndex()];
                 if (aver != s.readVer) {
                     s.readVer = aver;
-                    s.rv = new int[] {i0(get(a, f, 0)), b0(get(a, f, 1)), i0(get(a, f, 2)), Float.floatToIntBits(f0(get(a, f, 3))),
-                        b0(get(a, f, 5)), b0(get(a, f, 6)), b0(get(a, f, 7)), b0(get(a, f, 8)), i0(get(a, f, 9))};
+                    int[] rv = s.rv;
+                    rv[0] = i0(get(a, f, 0)); rv[1] = b0(get(a, f, 1)); rv[2] = i0(get(a, f, 2)); rv[3] = Float.floatToIntBits(f0(get(a, f, 3)));
+                    rv[4] = b0(get(a, f, 5)); rv[5] = b0(get(a, f, 6)); rv[6] = b0(get(a, f, 7)); rv[7] = b0(get(a, f, 8)); rv[8] = i0(get(a, f, 9));
                     s.rcd = f0(get(a, f, 4)); s.rcr = f0(get(a, f, 10)); s.rcs = f0(get(a, f, 11));
                 }
                 int[] v = s.rv;
                 float cd = s.rcd;
                 float predicted = Math.max(0f, s.cd - (t - s.cdAt));
                 boolean cdJump = Math.abs(cd - predicted) > 0.15f;
-                if (!cdJump && java.util.Arrays.equals(v, s.state)) { s.quiet = cd == 0f && predicted == 0f; continue; }
+                if (!cdJump && s.hasState && java.util.Arrays.equals(v, s.state)) { s.quiet = cd == 0f && predicted == 0f; continue; }
                 s.quiet = false;
-                s.state = v; s.cd = cd; s.cdAt = t;
+                System.arraycopy(v, 0, s.state, 0, 9); s.hasState = true; s.cd = cd; s.cdAt = t;
                 sb.append("{\"k\":\"ab\",\"t\":"); t3(t);
                 sb.append(",\"e\":").append(h.e.getIndex()).append(",\"s\":").append(k).append(",\"ai\":").append(handle & 0x3fff).append(",\"n\":\"").append(s.name).append('"')
                   .append(",\"l\":").append(v[0]).append(",\"ph\":").append(v[1]).append(",\"mc\":").append(v[2]).append(",\"cl\":").append(Float.intBitsToFloat(v[3]))

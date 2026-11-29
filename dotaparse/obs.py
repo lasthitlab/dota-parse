@@ -333,7 +333,8 @@ class Demo:
                                         ("h", np.float64), ("mh", np.float64), ("act", np.int64), ("yaw", np.float64), ("lat", np.float64))):
             fl[name] = np.array([KIND.get(v, 2) for v in cols[k]], np.int64) if dt is None else np.array(cols[k], dt).reshape(-1)
         for team in (2, 3):
-            vs = [next((es for tm, es in f["vis"].items() if int(tm) == team), ()) for f in frames]
+            tk = str(team)
+            vs = [f["vis"].get(tk, f["vis"].get(team, ())) for f in frames]
             fidx = np.repeat(np.arange(len(frames), dtype=np.int64), np.fromiter(map(len, vs), np.int64, len(vs)))
             fl[f"vis{team}"] = np.sort((fidx << 24) | np.fromiter(itertools.chain.from_iterable(vs), np.int64, len(fidx)))
         lines = self.vision.lines
@@ -352,7 +353,7 @@ class Demo:
         sh["_flat"] = fl
         return fl
 
-    def episode(self, ep: int, start: float, seconds: float) -> tuple[dict | None, Any, int]:
+    def episode(self, ep: int, start: float, seconds: float, rings: bool = True) -> tuple[dict | None, Any, int]:
         """The units' and the ground's rows of a window.
 
         Each step takes its nearest frame; steps stop early when the replay ends. The rows of a step are our hero, theirs,
@@ -375,49 +376,74 @@ class Demo:
         ours, them, us, tiers = self.ours, self.them, self.us, self.tower_tiers
         grounds = []
         n = 0
-        fi = []  # each step's frame
-        for step in range(int(round(seconds / STEP))):  # each step its nearest frame (a replay's frames skip now and then)
-            k = self.frame_index(start + step * STEP)
-            if self.frames[k]["t"] < start + step * STEP - STEP:
-                break  # the replay ended
-            n = step + 1
-            fi.append(k)
-        J = len(fi)
-        FI = np.asarray(fi, np.int64)
+        times = np.asarray(self.times, np.float64)
+        n_max = int(round(seconds / STEP))
+        if n_max > 0 and len(times):
+            targets = start + np.arange(n_max, dtype=np.float64) * STEP
+            FI_all = np.minimum(np.searchsorted(times, targets - 1e-3, side="left"), len(times) - 1)
+            bad = np.flatnonzero(times[FI_all] < targets - STEP)
+            J = int(bad[0]) if len(bad) else n_max
+            FI = FI_all[:J]
+            fi = FI.tolist()
+            n = J
+        else:
+            FI = np.zeros(0, np.int64)
+            fi = []
+            J = 0
+            n = 0
+        self._last_fi = fi
         mxy, ok = [], np.zeros(J, bool)
         H = []  # heroes' and towers' rows: (j, cat, order, ent, kind, side, x, y, health, max, act, yaw, lat, seen)
-        vi_ = []
+        if J and self.vision.times:
+            v_times = self._shared.get("_vtimes")
+            if v_times is None:
+                v_times = self._shared["_vtimes"] = np.asarray(self.vision.times, np.float64)
+            VI_arr = np.minimum(np.searchsorted(v_times, times[FI] - 1e-3, side="left"), len(v_times) - 1)
+        else:
+            VI_arr = np.full(J, -1, np.int64)
+        self._last_vi = VI_arr.tolist()
+        us_k, them_k = str(us), str(5 - us)
+        them_t = 5 - us
+        lane_call = self.lane
+        frames = self.frames
+        towers_on = self.towers
+        tower_stats = self.tower_stats
         for j, k in enumerate(fi):
-            f = self.frames[k]
+            f = frames[k]
             hs = f.get("_hs")
             if hs is None:
                 hs = f["_hs"] = {h[0]: h for h in f["h"]}  # (the last a hero, as episode's)
             me = hs.get(ours)
-            mxy.append(self.lane(me[1], me[2]) if me is not None else (0.0, 0.0))
-            vi = self.vision.at(f["t"])
-            vi_.append(vi)
+            mxy.append(lane_call(me[1], me[2]) if me is not None else (0.0, 0.0))
             if me is None:
                 continue
             ok[j] = True
             vis = f["vis"]
-            vus = next((es for tm, es in vis.items() if int(tm) == us), ())
-            H.append((j, 0, 0, ours, 0, 0, me[1], me[2], me[3], me[4], me[8], me[9], me[10],
-                      ours in next((es for tm, es in vis.items() if int(tm) == 5 - us), ())))
+            vus = vis.get(us_k)
+            if vus is None:
+                vus = vis.get(us, ())
+            vthem = vis.get(them_k)
+            if vthem is None:
+                vthem = vis.get(them_t, ())
+            H.append((j, 0, 0, ours, 0, 0, me[1], me[2], me[3], me[4], me[8], me[9], me[10], ours in vthem))
             if them in hs and hs[them][7] and them in vus:
                 h = hs[them]
                 H.append((j, 0, 1, them, 1, 1, h[1], h[2], h[3], h[4], h[8], h[9], h[10], True))
-            if self.towers:
+            if towers_on:
                 for q, tw in enumerate(f["tw"]):
                     if tw[0] in tiers and tw[4] > 0:
                         team, tier = tiers[tw[0]]
                         tv = team == us or tw[0] in vus  # the bot API's GetHealth of their tower out of our sight: -1
-                        H.append((j, 2, q, tw[0], TOWER, 0 if team == us else 1, tw[2], tw[3], tw[4] if tv else 0, self.tower_stats[tier]["hp"],
+                        H.append((j, 2, q, tw[0], TOWER, 0 if team == us else 1, tw[2], tw[3], tw[4] if tv else 0, tower_stats[tier]["hp"],
                                   0, 0.0, 0, tv))
             grounds.append((ep, j, me[1], me[2], i16(me[5])))
         # the ground's rows as an int64 array [steps, stepdata.GROUND_COLS]: ep step, the 32 samples, our mana
-        rings = ground_rings_np([g[2] for g in grounds], [g[3] for g in grounds], self.lane.dir, self.lane.left, self.ground)
         rest = np.array([(g[0], g[1], g[4]) for g in grounds], np.int64).reshape(len(grounds), 3)
-        grounds = np.concatenate([rest[:, :2], rings, rest[:, 2:]], 1)
+        if rings:
+            rings_arr = ground_rings_np([g[2] for g in grounds], [g[3] for g in grounds], self.lane.dir, self.lane.left, self.ground)
+            grounds = np.concatenate([rest[:, :2], rings_arr, rest[:, 2:]], 1)
+        else:
+            grounds = rest
         # the lane creeps within VIEW of our hero (episode's operations): the steps' frames' creeps, gathered
         cnt = fl["cnt"][FI] if J else np.zeros(0, np.int64)
         tot = int(cnt.sum())
@@ -467,11 +493,10 @@ class Demo:
         YAW = col(11, "yaw", np.float64)
         LAT = col(12, "lat", np.float64)
         SEEN = np.concatenate([np.array(Hc[13], bool), np.ones(nc, bool)])[perm].astype(np.int64)
-        times = np.asarray(self.times, np.float64)
         FT = times[FI][J_]
         tower = K_ == TOWER
         # heights: the step's vision line's (the last unit row of an entity), else the ground's
-        VI = np.asarray(vi_, np.int64)[J_]
+        VI = VI_arr[J_]
         zk, zv = fl["zkey"], fl["zval"]
         zq = (VI << 24) | E
         zp = np.searchsorted(zk, zq)
@@ -487,9 +512,14 @@ class Demo:
             p_ = np.searchsorted(keys, q)
             hit = (p_ < len(keys)) & (keys[np.minimum(p_, max(len(keys) - 1, 0))] == q) if len(keys) else np.zeros(len(q), bool)
             return p_, hit
-        Lt = np.asarray(self.launch_t, np.float64)
-        Ls = np.array([x[0] for x in self.launches], np.int64)
-        Lg = np.array([x[1] for x in self.launches], np.int64)
+        la = self._shared.get("_launches_np")
+        if la is None:
+            la = self._shared["_launches_np"] = (
+                np.asarray(self.launch_t, np.float64),
+                np.array([x[0] for x in self.launches], np.int64),
+                np.array([x[1] for x in self.launches], np.int64),
+            )
+        Lt, Ls, Lg = la
         okj = np.flatnonzero(ok)
         ftj = times[FI[okj]]
         hi = np.searchsorted(Lt, ftj + 1e-3, side="right")
@@ -523,7 +553,32 @@ class Demo:
             t_[hit2] = urow[p2[hit2]]
             TG[hit] = t_
         el, kl_, ftl = E.tolist(), K_.tolist(), FT.tolist()
-        c_stats = [self._stats_memo(e, k, t) for e, k, t in zip(el, kl_, ftl)]
+        memo = self.__dict__.setdefault("_stats_memo_d", {})
+        stat_t, anim_t = self.stat_t, self.anim_t
+        stats_fn = self.stats
+        bisect_r = bisect.bisect_right
+        c_stats = []
+        for e, k, t in zip(el, kl_, ftl):
+            if k == TOWER:
+                c_stats.append(tower_stats[tiers[e][1]]["stats"])
+                continue
+            st = stat_t.get(e)
+            if not st:
+                i = -1
+            elif len(st) == 1:
+                i = 0 if st[0] <= t + 1e-3 else -1
+            else:
+                i = bisect_r(st, t + 1e-3) - 1
+            if k <= 1:
+                at_ = anim_t.get(e)
+                j = bisect_r(at_, t + 1e-3) - 1 if at_ else -1
+            else:
+                j = -2
+            key = (e, k, i, j)
+            v = memo.get(key)
+            if v is None:
+                v = memo[key] = tuple(stats_fn(e, k, t))
+            c_stats.append(v)
 
         def i16v(v):
             return np.clip(np.rint(v), -32768, 32767).astype(np.int64)
@@ -542,27 +597,18 @@ class Demo:
         TGi = np.where(has, TG, 0)
         sx = np.where(has, i16v(A[TGi] - A), 0)
         sy = np.where(has, i16v(B[TGi] - B), 0)
-        fcache = self.__dict__.setdefault("_facing_memo", {})
-        fxy = []
-        for kind, yaw in zip(kl_, YAW.tolist()):
-            if kind == TOWER:
-                fxy.append((0, 0))
-            else:
-                v = fcache.get(yaw)
-                if v is None:
-                    v = fcache[yaw] = self.facing(yaw)
-                fxy.append(v)
-        FXY = np.fromiter(itertools.chain.from_iterable(fxy), np.int64, 2 * N).reshape(N, 2)
         row_ent = np.where(K_ == 0, -1, np.where(K_ == 1, -2, E))
-        self.world_rows = np.zeros((0, len(WORLD_COLS)), np.int64)
-        # the world frame's values: place, facing (cos, sin of the yaw x 100), shot target less place
+        # the world & lane frame's facing: cos, sin of the yaw x 100
         rad = np.radians(np.where(tower, 0.0, YAW))
-        wfx = np.where(tower, 0, np.clip(np.rint(100 * np.cos(rad)), -100, 100)).astype(np.int64)
-        wfy = np.where(tower, 0, np.clip(np.rint(100 * np.sin(rad)), -100, 100)).astype(np.int64)
+        cos_r, sin_r = np.cos(rad), np.sin(rad)
+        wfx = np.where(tower, 0, np.clip(np.rint(100 * cos_r), -100, 100)).astype(np.int64)
+        wfy = np.where(tower, 0, np.clip(np.rint(100 * sin_r), -100, 100)).astype(np.int64)
+        lfx = np.where(tower, 0, np.clip(np.rint(100 * (cos_r * d[0] + sin_r * d[1])), -100, 100)).astype(np.int64)
+        lfy = np.where(tower, 0, np.clip(np.rint(100 * (cos_r * l[0] + sin_r * l[1])), -100, 100)).astype(np.int64)
         self.world_rows = np.stack([i16v(X), i16v(Y), wfx, wfy, np.where(has, i16v(X[TGi] - X), 0), np.where(has, i16v(Y[TGi] - Y), 0)], 1)
         ST = np.fromiter(itertools.chain.from_iterable(c_stats), np.int64, len(STAT_COLS) * N).reshape(N, len(STAT_COLS))
         units = {"ep": np.full(N, ep, np.int64), "step": J_, "ent": row_ent, "kind": K_, "side": SIDE, "x": i16v(A), "y": i16v(B),
-                 "z": Z, "hp": hp, "health": raw, "seen": SEEN, "fx": FXY[:, 0], "fy": FXY[:, 1],
+                 "z": Z, "hp": hp, "health": raw, "seen": SEEN, "fx": lfx, "fy": lfy,
                  "act": ACT, "lage": lage, "inc": INC, "sp": has.astype(np.int64), "sx": sx.astype(np.int64), "sy": sy.astype(np.int64),
                  **{c: ST[:, j] for j, c in enumerate(STAT_COLS)}, "_ent": E, "_t": FT}
         return units, grounds, n
@@ -617,9 +663,13 @@ class Demo:
             self._mine_key = key
             self._mine = [o for o in ev_orders if self.ours in o["units"]]
             self._mine_t = [o["t"] for o in self._mine]
-            seq, tick = {}, {}  # an order's index among its player's orders of the same tick, in file order
-            for o in ev_orders:
-                k = (o.get("pl"), o["t"]); seq[id(o)] = tick.get(k, 0); tick[k] = seq[id(o)] + 1
+            sh = self._shared
+            if sh.get("_seq_key") != key:
+                seq, tick = {}, {}  # an order's index among its player's orders of the same tick, in file order
+                for o in ev_orders:
+                    k = (o.get("pl"), o["t"]); s_ = tick.get(k, 0); seq[id(o)] = s_; tick[k] = s_ + 1
+                sh["_seq_key"] = key; sh["_seq"] = seq
+            seq = sh["_seq"]
             self._mine_seq = [seq[id(o)] for o in self._mine]
             self._mine_cid = {id(o): i for i, o in enumerate(self._mine)}
             self._mine_sorted = all(a <= b for a, b in zip(self._mine_t, self._mine_t[1:]))

@@ -50,6 +50,9 @@ except ImportError:  # pragma: no cover
     _oloads = None
 
 
+_DEC = json.JSONDecoder(parse_constant=_const)
+
+
 def lines(path: Path) -> list[dict]:
     """Parse a JSON-lines file, skipping blank lines.
 
@@ -58,10 +61,16 @@ def lines(path: Path) -> list[dict]:
     """
     if _oloads is not None:
         return [_oloads(l) for l in path.read_bytes().splitlines() if l.strip()]
-    return [json.loads(l, parse_constant=_const) for l in path.read_bytes().splitlines() if l.strip()]
+    raw = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if not raw:
+        return []
+    res = _DEC.decode("[" + ",".join(raw) + "]")
+    if len(res) != len(raw):
+        return [_DEC.decode(l) for l in raw]
+    return res
 
 
-def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
+def game(d: Path, gid: int, pair: dict, until: float, build: int, _return_parsed: bool = False) -> dict:
     """Run the game checks and measurements on one game.
 
     Args:
@@ -80,30 +89,68 @@ def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     try:
         L = {k: lines(p) for k, p in paths.items()}
     except Exception as e:  # noqa: BLE001  a missing or bad file
-        return {"id": gid, "fail": ["json"], "why": repr(e)[:200], "m": {}}
+        res = {"id": gid, "fail": ["json"], "why": repr(e)[:200], "m": {}}
+        return (res, None) if _return_parsed else res
+    # Single pass over lane, items, abil rows to extract heroes, frames, gold, ability times
     hero = {}
-    for k, rows in L.items():
-        hs = {r["ent"]: (r["class"], r["team"]) for r in rows if r["k"] == "hero"}
-        n = sum(r["k"] == "hero" for r in rows)
-        hero[k] = hs
-        if n != 10 or len(hs) != 10:
-            fail.append("heroes"); m[f"heroes_{k}"] = n
+    lane_heroes_full, lane_frames_pos, ft, lane_orders, lane_abil_dmg = {}, [], [], [], []
+    lane_hero_n = 0
+    for r in L["lane"]:
+        k = r["k"]
+        if k == "f":
+            t = r["t"]
+            ft.append(t)
+            if t >= 0:
+                lane_frames_pos.append(r)
+        elif k == "o":
+            if 0 <= r["t"] <= until:
+                lane_orders.append(r)
+        elif k == "d":
+            if r["type"] == "ABILITY" and 0 <= r["t"] <= until and not r["inf"].startswith("item_"):
+                lane_abil_dmg.append(r)
+        elif k == "hero":
+            lane_hero_n += 1
+            lane_heroes_full[r["ent"]] = r
+    hero["lane"] = {e: (r["class"], r["team"]) for e, r in lane_heroes_full.items()}
+    if lane_hero_n != 10 or len(hero["lane"]) != 10:
+        fail.append("heroes"); m["heroes_lane"] = lane_hero_n
+
+    items_hs, items_hero_n, gold = {}, 0, []
+    for r in L["items"]:
+        k = r["k"]
+        if k == "g":
+            gold.append(r["t"])
+        elif k == "hero":
+            items_hero_n += 1
+            items_hs[r["ent"]] = (r["class"], r["team"])
+    hero["items"] = items_hs
+    if items_hero_n != 10 or len(items_hs) != 10:
+        fail.append("heroes"); m["heroes_items"] = items_hero_n
+
+    abil_hs, abil_hero_n, ab_t = {}, 0, []
+    for r in L["abil"]:
+        k = r["k"]
+        if k == "ab" or k == "gone":
+            ab_t.append(r["t"])
+        elif k == "hero":
+            abil_hero_n += 1
+            abil_hs[r["ent"]] = (r["class"], r["team"])
+    hero["abil"] = abil_hs
+    if abil_hero_n != 10 or len(abil_hs) != 10:
+        fail.append("heroes"); m["heroes_abil"] = abil_hero_n
+
     if len({tuple(sorted(h.items())) for h in hero.values()}) != 1 and "heroes" not in fail:
         fail.append("heroes")
     H = hero["lane"]
-    ft = [r["t"] for r in L["lane"] if r["k"] == "f"]
     gaps = [b - a for a, b in zip(ft, ft[1:]) if 0 <= a <= until]
     if not ft or any(g <= 0 for g in (b - a for a, b in zip(ft, ft[1:]))) or ft[0] > 0 or ft[-1] < until - 1 or max(gaps, default=9) > 1.0:
         fail.append("clock")
     m["frame_gaps"] = sum(g > 0.2 for g in gaps); m["max_gap"] = round(max(gaps, default=-1), 3)
-    gold = [r["t"] for r in L["items"] if r["k"] == "g"]
-    ab_t = [r["t"] for r in L["abil"] if r["k"] in ("ab", "gone")]
     if not gold or gold[-1] < until - 1 or not ab_t or ab_t[0] > 0 or ab_t[-1] > until + 0.1:
         fail.append("span")
     try:
         # mid_pair's selection from the rows already parsed (no second read of the lane file)
-        mp = mid_mod.pair_of({r["ent"]: r for r in L["lane"] if r["k"] == "hero"},
-                             [r for r in L["lane"] if r["k"] == "f" and r["t"] >= 0])["pair"]
+        mp = mid_mod.pair_of(lane_heroes_full, lane_frames_pos)["pair"]
     except Exception:  # noqa: BLE001
         mp = "error"
     want = {int(k): v for k, v in pair.items()} if pair else None
@@ -113,11 +160,10 @@ def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     m["mids"] = [c.removeprefix("CDOTA_Unit_Hero_") for c in mids.values()]
     # orders, AFK
     orders = defaultdict(list)
-    for r in L["lane"]:
-        if r["k"] == "o" and 0 <= r["t"] <= until:
-            for u in r["units"]:
-                if u in mids:
-                    orders[u].append(r["t"])
+    for r in lane_orders:
+        for u in r["units"]:
+            if u in mids:
+                orders[u].append(r["t"])
     m["orders"] = {mids[e].removeprefix("CDOTA_Unit_Hero_"): len(orders[e]) for e in mids}
     m["order_gap"] = {mids[e].removeprefix("CDOTA_Unit_Hero_"): round(max((b - a for a, b in zip([0.0] + orders[e], orders[e] + [until])), default=until), 1) for e in mids}
     # abilities of the mid heroes
@@ -146,8 +192,8 @@ def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     casts = defaultdict(list)  # (ent, name) -> log times
     cast = vocab.cast_points(vocab.kv_set(build))
     name_of = {"npc_dota_hero_" + hero_key(c): e for e, c in mids.items()}  # the combat log's hero names
-    for r in L["lane"]:
-        if r["k"] == "d" and r["type"] == "ABILITY" and r["att"] in name_of and not r["inf"].startswith("item_") and 0 <= r["t"] <= until:
+    for r in lane_abil_dmg:
+        if r["att"] in name_of:
             casts[(name_of[r["att"]], r["inf"])].append(r["t"])
     for (e, n), ts in casts.items():
         cp = cast.get(n, {}).get("cp", 0.0)
@@ -174,7 +220,10 @@ def game(d: Path, gid: int, pair: dict, until: float, build: int) -> dict:
     m["cast_counts"] = {n: len(ts) for (e, n), ts in casts.items()}
     m["dur_err_med"] = round(statistics.median(dur_err), 3) if dur_err else None
     m["cancels"] = cancels; m["missing_name"] = dict(missing_name)
-    return {"id": gid, "fail": fail, "m": m}
+    res = {"id": gid, "fail": fail, "m": m}
+    if _return_parsed:
+        return res, (None if fail else L)
+    return res
 
 
 def pack_membership(recs: list[dict], d: Path, pack_name: str = "") -> dict:

@@ -153,28 +153,43 @@ final class RuneFog {
             double rc = radius / 64.0; r2 = rc * rc;
             half = (((int) ((64.0 + 2.0 * radius - 1.0) / 64.0)) | 1) / 2;
         }
+        private static final double TAU = 2.0 * Math.PI;
         private int sp(double v) { double x = v / r2 * FULLP; int q = (int) x; return q < FULLP ? q : FULLP; }
         private void add(double a, double b, int pr) {
             if (Math.abs(a - b) < 0.0001) return;
-            double tau = 2 * Math.PI; a = a % tau; if (a < 0) a += tau; b = b % tau; if (b < 0) b += tau;
+            // R_A0/A1/B0/B1 are already normalized to [0, TAU) by normAng()
             if (n + 2 > s.length) { s = java.util.Arrays.copyOf(s, 2 * s.length); e = java.util.Arrays.copyOf(e, 2 * e.length); p = java.util.Arrays.copyOf(p, 2 * p.length); }
             if (a <= b) { s[n] = a; e[n] = b; p[n++] = pr; }
-            else { s[n] = a; e[n] = tau; p[n++] = pr; s[n] = 0.0; e[n] = b; p[n++] = pr; }
+            else { s[n] = a; e[n] = TAU; p[n++] = pr; s[n] = 0.0; e[n] = b; p[n++] = pr; }
         }
         private void build() {
-            s = new double[256]; e = new double[256]; p = new int[256]; n = 0;
+            s = new double[512]; e = new double[512]; p = new int[512]; n = 0;
             int h = Math.min(half, CROP);
-            for (int dx = -h; dx <= h; ++dx) { int x = gx + dx; if (x < 0 || x >= W) continue;
-                for (int dy = -h; dy <= h; ++dy) { int y = gy + dy; if (y < 0 || y >= H || dx * dx + dy * dy > r2) continue;
-                    int c = blk[x * H + y] & 0xff, fl = c & 0xe0; if (fl == 0) continue;
-                    int ch = c & 0x1f; boolean ub = false, ua = false;
-                    if ((fl & 0x80) != 0) { if (ch + 1 >= vh) ub = true; else if ((fl & 0x40) != 0) ua = true; }
-                    else if (ch <= vh) { if ((fl & 0x40) != 0) ua = true; }
-                    else if ((fl & 0x20) != 0) ua = true;
-                    int r = (dx + CROP) * S + dy + CROP;
-                    if (ub) add(R_B0[r], R_B1[r], sp(R_BASEB[r]));
-                    else if (ua) add(R_A0[r], R_A1[r], sp(R_BASE[r]));
-                } }
+            int dxLo = Math.max(-h, -gx), dxHi = Math.min(h, W - 1 - gx);
+            byte[] bArr = blk;
+            int vhLocal = vh;
+            for (int dx = dxLo; dx <= dxHi; ++dx) {
+                int dx2 = dx * dx;
+                double rem = r2 - dx2;
+                if (rem < 0) continue;
+                int dyLim = Math.min(h, (int) Math.sqrt(rem) + 1);
+                int dyLo = Math.max(-dyLim, -gy), dyHi = Math.min(dyLim, H - 1 - gy);
+                int rowBlk = (gx + dx) * H;
+                int rowR = (dx + CROP) * S + CROP;
+                for (int dy = dyLo; dy <= dyHi; ++dy) {
+                    if (dx2 + dy * dy > r2) continue;
+                    int c = bArr[rowBlk + gy + dy] & 0xff, fl = c & 0xe0; if (fl == 0) continue;
+                    int ch = c & 0x1f;
+                    if ((fl & 0x80) != 0) {
+                        if (ch + 1 >= vhLocal) { int r = rowR + dy; add(R_B0[r], R_B1[r], sp(R_BASEB[r])); }
+                        else if ((fl & 0x40) != 0) { int r = rowR + dy; add(R_A0[r], R_A1[r], sp(R_BASE[r])); }
+                    } else if (ch <= vhLocal) {
+                        if ((fl & 0x40) != 0) { int r = rowR + dy; add(R_A0[r], R_A1[r], sp(R_BASE[r])); }
+                    } else if ((fl & 0x20) != 0) {
+                        int r = rowR + dy; add(R_A0[r], R_A1[r], sp(R_BASE[r]));
+                    }
+                }
+            }
         }
         /** Cell (x, y) of the grid in this viewer's mask. */
         boolean sees(int x, int y, int mi) {

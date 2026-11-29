@@ -23,8 +23,13 @@ final class GameClock {
     private int pauseBegin = -1;
     private boolean sawRunning;
     private float last = -Float.MAX_VALUE;
+    private int cachedTick = Integer.MIN_VALUE;
+    private float cachedNow = Float.NaN;
+    private boolean rulesDirty = true;
 
     boolean ready() { return rules != null; }
+
+    void dirty() { rulesDirty = true; }
 
     void rules(Entity e) {
         if (rules != null || e == null) return;
@@ -32,6 +37,7 @@ final class GameClock {
         fpStart = e.getFieldPathForName("m_pGameRules.m_flGameStartTime");
         fpTotal = e.getFieldPathForName("m_pGameRules.m_nTotalPausedTicks");
         fpPaused = e.getFieldPathForName("m_pGameRules.m_bGamePaused");
+        rulesDirty = true;
     }
 
     Entity rules() { return rules; }
@@ -46,6 +52,9 @@ final class GameClock {
     /** The game time at this tick; NaN before the game rules exist or the horn's time is set. */
     float now(int tick) {
         if (rules == null) return Float.NaN;
+        if (!rulesDirty && tick == cachedTick) return cachedNow;
+        rulesDirty = false;
+        cachedTick = tick;
         boolean p = fpPaused != null && Boolean.TRUE.equals(rules.getPropertyForFieldPath(fpPaused));
         // only count a pause that was seen to begin: a demo whose game rules report paused from the very first tick (a game
         // stepped tick by tick while paused, m_nTotalPausedTicks 0) runs on normally; a regular replay's rules start unpaused
@@ -54,13 +63,14 @@ final class GameClock {
         if (!p) pauseBegin = -1;
         else if (pauseBegin < 0) pauseBegin = tick;
         float start = rules.getPropertyForFieldPath(fpStart);
-        if (start <= 0) return Float.NaN;
+        if (start <= 0) { cachedNow = Float.NaN; return Float.NaN; }
         int total = rules.getPropertyForFieldPath(fpTotal);
         float t = (tick - total - (p ? tick - pauseBegin : 0)) * TICK - start;
         // the unpause's step in m_nTotalPausedTicks can be the pause's length + 1, which would move t back by a tick:
         // t never goes back, at the cost of one tick's skew at the end of a pause
         if (t < last) t = last;
         last = t;
+        cachedNow = t;
         return t;
     }
 

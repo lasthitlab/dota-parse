@@ -230,19 +230,35 @@ public class Lane {
         try { out.write(s); out.write('\n'); } catch (IOException e) { throw new UncheckedIOException(e); }
     }
 
+    private void line(StringBuilder sb) {
+        try { out.append(sb); out.write('\n'); } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    private final StringBuilder statsSb = new StringBuilder(64);
+    private final StringBuilder pieceSb = new StringBuilder(128);
+    private final StringBuilder hSb = new StringBuilder(1024), cSb = new StringBuilder(2048), twSb = new StringBuilder(512), vSb = new StringBuilder(2048);
+    private final StringBuilder tvSb = new StringBuilder(256), visSb = new StringBuilder(512), wvSb = new StringBuilder(128), seenSb = new StringBuilder(256), lineSb = new StringBuilder(4096);
+    private int[] entsBuf = new int[256], wardsBuf = new int[32];
+
     private void stats(Entity e, float t, boolean hero) {
+        int ix = e.getIndex();
+        if (!statsDirty[ix]) return;
+        statsDirty[ix] = false;
         int a0 = prop(e, F_M_IDAMAGEMIN, 0), a1 = prop(e, F_M_IDAMAGEMAX, 0), a2 = prop(e, F_M_IDAMAGEBONUS, 0), a3 = prop(e, F_M_IATTACKRANGE, 0);
         float b0 = prop(e, F_M_FLBASEATTACKTIME, 0f), b1 = prop(e, F_M_FLPHYSICALARMORVALUE, 0f), b2 = hero ? (float) prop(e, F_M_FLAGILITYTOTAL, 0f) : 0f;
-        int ix = e.getIndex();
-        int[] raw = {a0, a1, a2, a3, Float.floatToRawIntBits(b0), Float.floatToRawIntBits(b1), Float.floatToRawIntBits(b2)};
-        if (java.util.Arrays.equals(raw, lastRaw[ix]) && lastStats.containsKey(ix)) return;  // (the same values: the same string, no line)
-        lastRaw[ix] = raw;
-        StringBuilder sb = new StringBuilder(48);  // "%d,%d,%d,%d,%.2f,%.2f,%.1f"
+        int r4 = Float.floatToRawIntBits(b0), r5 = Float.floatToRawIntBits(b1), r6 = Float.floatToRawIntBits(b2);
+        int[] prev = lastRaw[ix];
+        if (prev != null && prev[0] == a0 && prev[1] == a1 && prev[2] == a2 && prev[3] == a3 && prev[4] == r4 && prev[5] == r5 && prev[6] == r6 && lastStats.containsKey(ix)) return;
+        if (prev == null) prev = lastRaw[ix] = new int[7];
+        prev[0] = a0; prev[1] = a1; prev[2] = a2; prev[3] = a3; prev[4] = r4; prev[5] = r5; prev[6] = r6;
+        StringBuilder sb = statsSb; sb.setLength(0);
         sb.append(a0).append(',').append(a1).append(',').append(a2).append(',').append(a3).append(',');
         Fmt.append(sb, b0, 2).append(','); Fmt.append(sb, b1, 2).append(','); Fmt.append(sb, b2, 1);
         String v = sb.toString();
         if (v.equals(lastStats.put(ix, v))) return;
-        line("{\"k\":\"s\",\"t\":" + t3(t) + ",\"ent\":" + ix + ",\"v\":[" + v + "]}");
+        lineSb.setLength(0);
+        lineSb.append("{\"k\":\"s\",\"t\":").append(t3(t)).append(",\"ent\":").append(ix).append(",\"v\":[").append(v).append("]}");
+        line(lineSb);
     }
 
     /** stats' last raw values by entity index (int, float bits). */
@@ -282,14 +298,54 @@ public class Lane {
 
     private static int ent(int handle) { return handle == 0xFFFFFF ? -1 : handle & 0x3FFF; }
 
-    /** A class with vision, or a hero, lane creep or tower: Lane's frame rows (abilities, items, wearables: most entities, not). */
-    private boolean wanted(Entity e) {
-        return wantedMap.computeIfAbsent(e.getDtClass(), k -> {
+    /** Per-class cached metadata: kind, vision flags, and S2LongFieldPath ids for fast dirty checks in onUpdated. */
+    private static final class ClsInfo {
+        byte kind;  // 0 other, 1 hero, 2 creep_lane, 3 creep_siege, 4 tower, 5 obs_ward, 6 sentry_ward
+        boolean hasVis, wanted;
+        long[] statIds;  // null if any stats field is not S2LongFieldPath
+        long cxId = -1L, cyId = -1L;  // -1L if not S2LongFieldPath
+    }
+    private final java.util.IdentityHashMap<skadistats.clarity.model.DTClass, ClsInfo> clsInfoMap = new java.util.IdentityHashMap<>();
+    private final ClsInfo[] clsInfoAt = new ClsInfo[1 << 14];
+    private final boolean[] statsDirty = new boolean[1 << 14], farAt = new boolean[1 << 14];
+    private final char[] creepKindAt = new char[1 << 14];
+    private static final int[] STAT_FIELDS = {F_M_IDAMAGEMIN, F_M_IDAMAGEMAX, F_M_IDAMAGEBONUS, F_M_IATTACKRANGE, F_M_FLBASEATTACKTIME, F_M_FLPHYSICALARMORVALUE, F_M_FLAGILITYTOTAL};
+
+    private ClsInfo clsInfo(Entity e) {
+        return clsInfoMap.computeIfAbsent(e.getDtClass(), k -> {
+            ClsInfo ci = new ClsInfo();
             String n = k.getDtName();
-            return has(e, F_M_IDAYTIMEVISIONRANGE) && has(e, F_B_M_CELLX) || n.startsWith("CDOTA_Unit_Hero_")
-                || n.equals("CDOTA_BaseNPC_Creep_Lane") || n.equals("CDOTA_BaseNPC_Creep_Siege") || n.equals("CDOTA_BaseNPC_Tower");
+            if (n.startsWith("CDOTA_Unit_Hero_")) ci.kind = 1;
+            else if (n.equals("CDOTA_BaseNPC_Creep_Lane")) ci.kind = 2;
+            else if (n.equals("CDOTA_BaseNPC_Creep_Siege")) ci.kind = 3;
+            else if (n.equals("CDOTA_BaseNPC_Tower")) ci.kind = 4;
+            else if (n.equals("CDOTA_NPC_Observer_Ward")) ci.kind = 5;
+            else if (n.equals("CDOTA_NPC_Observer_Ward_TrueSight")) ci.kind = 6;
+            ci.hasVis = has(e, F_M_IDAYTIMEVISIONRANGE) && has(e, F_B_M_CELLX);
+            ci.wanted = ci.hasVis || (ci.kind >= 1 && ci.kind <= 4);
+            if (ci.kind >= 1 && ci.kind <= 3) {
+                long[] tmp = new long[STAT_FIELDS.length];
+                int cnt = 0; boolean ok = true;
+                for (int sf : STAT_FIELDS) {
+                    skadistats.clarity.model.FieldPath f = fp(e, sf);
+                    if (f == null) continue;
+                    if (f instanceof skadistats.clarity.model.s2.S2LongFieldPath lf) tmp[cnt++] = lf.id();
+                    else { ok = false; break; }
+                }
+                if (ok) ci.statIds = java.util.Arrays.copyOf(tmp, cnt);
+            }
+            if (ci.hasVis || ci.kind == 2 || ci.kind == 3) {
+                skadistats.clarity.model.FieldPath fx = fp(e, F_B_M_CELLX), fy = fp(e, F_B_M_CELLY);
+                if (fx instanceof skadistats.clarity.model.s2.S2LongFieldPath lx && fy instanceof skadistats.clarity.model.s2.S2LongFieldPath ly) {
+                    ci.cxId = lx.id(); ci.cyId = ly.id();
+                }
+            }
+            return ci;
         });
     }
+
+    /** A class with vision, or a hero, lane creep or tower: Lane's frame rows (abilities, items, wearables: most entities, not). */
+    private boolean wanted(Entity e) { return clsInfo(e).wanted; }
 
     /** The wanted entities' indices, and each singleton class's indices (the game rules, the temp viewers, the teams' data),
      *  kept up to date by the entity events, so a frame does not walk every entity (thousands) or search them by name. */
@@ -299,21 +355,24 @@ public class Lane {
 
     @OnEntityCreated
     public void onCreated(Context ctx, Entity e) {
-        ver[e.getIndex()]++; died[e.getIndex()] = -1;
-        creepAt[e.getIndex()] = creep(e);  // (an index's class while its entity lives: onUpdated's test without a map lookup an update)
-        boolean w = wanted(e);
-        wantedClsAt[e.getIndex()] = e.getDtClass(); wantedAt[e.getIndex()] = w;  // (the frame loop's wanted(e), by index)
-        if (w) wantedIdx.set(e.getIndex());
+        int ix = e.getIndex();
+        ver[ix]++; died[ix] = -1; statsDirty[ix] = true; farAt[ix] = false; creepKindAt[ix] = 0;
+        ClsInfo ci = clsInfo(e);
+        clsInfoAt[ix] = ci;
+        creepAt[ix] = ci.kind == 2 || ci.kind == 3;
+        wantedClsAt[ix] = e.getDtClass(); wantedAt[ix] = ci.wanted;
+        if (ci.wanted) wantedIdx.set(ix);
         String n = e.getDtClass().getDtName();
-        if (SINGLE.contains(n)) singleIdx.computeIfAbsent(n, k -> new java.util.TreeSet<>()).add(e.getIndex());
+        if (SINGLE.contains(n)) singleIdx.computeIfAbsent(n, k -> new java.util.TreeSet<>()).add(ix);
     }
 
     @OnEntityDeleted
     public void onDeleted(Context ctx, Entity e) {
-        ver[e.getIndex()]++; died[e.getIndex()] = -1;
-        wantedIdx.clear(e.getIndex());
+        int ix = e.getIndex();
+        ver[ix]++; died[ix] = -1; farAt[ix] = false; creepKindAt[ix] = 0;
+        wantedIdx.clear(ix);
         java.util.TreeSet<Integer> x = singleIdx.get(e.getDtClass().getDtName());
-        if (x != null) x.remove(e.getIndex());
+        if (x != null) x.remove(ix);
     }
 
     /** entities.stream().filter(byDtName(name)).findFirst(): the lowest index of the class still there. */
@@ -343,8 +402,37 @@ public class Lane {
 
     @OnEntityUpdated
     public void onUpdated(Context ctx, Entity e, skadistats.clarity.model.FieldPath[] changed, int n) {
-        ver[e.getIndex()]++;
+        if (e == clock.rules()) clock.dirty();
         int ix = e.getIndex();
+        ClsInfo ci = e.getDtClass() == wantedClsAt[ix] ? clsInfoAt[ix] : clsInfo(e);
+        if (farAt[ix]) {
+            if (ci.cxId < 0L) {
+                ver[ix]++;
+            } else {
+                long cxId = ci.cxId, cyId = ci.cyId;
+                for (int i = 0; i < n; ++i) {
+                    if (!(changed[i] instanceof skadistats.clarity.model.s2.S2LongFieldPath lf) || lf.id() == cxId || lf.id() == cyId) {
+                        ver[ix]++;
+                        break;
+                    }
+                }
+            }
+        } else {
+            ver[ix]++;
+        }
+        if (!statsDirty[ix] && ci.kind >= 1 && ci.kind <= 3) {
+            long[] sids = ci.statIds;
+            if (sids == null) {
+                statsDirty[ix] = true;
+            } else {
+                outer:
+                for (int i = 0; i < n; ++i) {
+                    if (!(changed[i] instanceof skadistats.clarity.model.s2.S2LongFieldPath lf)) { statsDirty[ix] = true; break; }
+                    long id = lf.id();
+                    for (int k = 0; k < sids.length; ++k) if (sids[k] == id) { statsDirty[ix] = true; break outer; }
+                }
+            }
+        }
         if (died[ix] == -1 && creepAt[ix] && (int) prop(e, F_M_LIFESTATE, 0) != 0) died[ix] = ctx.getTick();
     }
 
@@ -426,57 +514,128 @@ public class Lane {
         }
     }
 
-    private Piece piece(Entity e, float t) {
-        Piece p = new Piece();
-        String cls = e.getDtClass().getDtName();
-        boolean xy = false; float cx = 0f, cy = 0f;  // the body's x, y once read (the parts below the same values: no event between)
-        if (has(e, F_M_IDAYTIMEVISIONRANGE) && has(e, F_B_M_CELLX) && (int) prop(e, F_M_LIFESTATE, 0) == 0) {
-            int team = prop(e, F_M_ITEAMNUM, 0);
-            float x = coord(e, 'X'), y = coord(e, 'Y');
-            xy = true; cx = x; cy = y;
-            if ((team == 2 || team == 3) && Math.abs(x - y) < 4000 && Math.abs(x + y) < 7000) {
-                StringBuilder v = new StringBuilder(); v.append('[').append(e.getIndex()).append(',').append(team).append(',').append(Math.round(x)).append(',')
-                    .append(Math.round(y)).append(',').append(Math.round(coord(e, 'Z'))).append(',')
-                    .append((int) prop(e, F_M_IDAYTIMEVISIONRANGE, 0)).append(',').append((int) prop(e, F_M_INIGHTTIMEVISIONRANGE, 0)).append(',')
-                    .append(cls.equals("CDOTA_NPC_Observer_Ward") ? 1 : cls.equals("CDOTA_NPC_Observer_Ward_TrueSight") ? 2 : 0).append(']');
-                p.v = v.toString();
-                p.ward = cls.equals("CDOTA_NPC_Observer_Ward") || cls.equals("CDOTA_NPC_Observer_Ward_TrueSight");
+    private Piece piece(Entity e, float t, Piece p, ClsInfo ci) {
+        if (p == null) p = new Piece();
+        else { p.v = null; p.kind = 0; p.part = null; p.ward = false; }
+        int ix = e.getIndex();
+        byte ck = ci.kind;
+        // Fast far-cell check for non-hero, non-tower entities (mostly top/bot lane creeps & wards):
+        // skips reading m_vecX/Y, m_lifeState, m_iTeamNum when far outside both v (|x-y|<4000, |x+y|<7000) and nearMid (|x-y|<1800, |x+y|<9000).
+        int cellX = 0, cellY = 0; boolean hasCell = false;
+        if (ck != 1 && ck != 4 && (ci.hasVis || ck == 2 || ck == 3)) {
+            Integer cxo = get(e, F_B_M_CELLX), cyo = get(e, F_B_M_CELLY);
+            if (cxo != null && cyo != null) {
+                cellX = cxo; cellY = cyo; hasCell = true;
+                int cx0 = cellX * 128 - 16384, cy0 = cellY * 128 - 16384;
+                if (Math.abs(cx0 - cy0) >= 4128 || Math.abs(cx0 + cy0) >= 9256) {
+                    farAt[ix] = true;
+                    return p;
+                }
+                farAt[ix] = false;
             }
         }
-        if (cls.startsWith("CDOTA_Unit_Hero_")) {
+        int life = -1;  // -1: not read yet
+        int team = -1;  // -1: not read yet
+        boolean xy = false; float cx = 0f, cy = 0f;
+        if (ci.hasVis) {
+            life = prop(e, F_M_LIFESTATE, 0);
+            if (life == 0) {
+                team = prop(e, F_M_ITEAMNUM, 0);
+                if (hasCell) {
+                    cx = cellX * 128f + (Float) get(e, F_B_M_VECX) - 16384f;
+                    cy = cellY * 128f + (Float) get(e, F_B_M_VECY) - 16384f;
+                } else {
+                    cx = coord(e, 'X'); cy = coord(e, 'Y');
+                }
+                xy = true;
+                if ((team == 2 || team == 3) && Math.abs(cx - cy) < 4000 && Math.abs(cx + cy) < 7000) {
+                    StringBuilder v = pieceSb; v.setLength(0);
+                    v.append('[').append(ix).append(',').append(team).append(',').append(Math.round(cx)).append(',')
+                        .append(Math.round(cy)).append(',').append(Math.round(coord(e, 'Z'))).append(',')
+                        .append((int) prop(e, F_M_IDAYTIMEVISIONRANGE, 0)).append(',').append((int) prop(e, F_M_INIGHTTIMEVISIONRANGE, 0)).append(',')
+                        .append(ck == 5 ? 1 : ck == 6 ? 2 : 0).append(']');
+                    p.v = v.toString();
+                    p.ward = ck == 5 || ck == 6;
+                }
+            }
+        }
+        if (ck == 1) {
             if (prop(e, F_M_HREPLICATINGOTHERHEROMODEL, 0xFFFFFF) != 0xFFFFFF) return p;  // an illusion
             if ((int) prop(e, F_M_IUNITTYPE, 0) != 1) return p;  // Beastmaster's boar is a hero class (unit type 128)
             if (!metaDone) {
+                if (team < 0) team = prop(e, F_M_ITEAMNUM, 0);
                 line(String.format(Locale.ROOT, "{\"k\":\"hero\",\"ent\":%d,\"class\":\"%s\",\"team\":%d,\"player\":%d}",
-                    e.getIndex(), cls, (int) prop(e, F_M_ITEAMNUM, 0), (int) prop(e, F_M_IPLAYERID, -1)));
+                    ix, e.getDtClass().getDtName(), team, (int) prop(e, F_M_IPLAYERID, -1)));
             }
             stats(e, t, true);
-            StringBuilder h = new StringBuilder(); p.kind = 1; h.append('[').append(e.getIndex()).append(',').append(f(xy ? cx : coord(e, 'X'))).append(',').append(f(xy ? cy : coord(e, 'Y')))
-                .append(',').append((int) prop(e, F_M_IHEALTH, 0)).append(',').append((int) prop(e, F_M_IMAXHEALTH, 0))
-                .append(',').append(f(prop(e, F_M_FLMANA, 0f))).append(',').append((int) prop(e, F_M_ICURRENTLEVEL, 0))
-                .append(',').append((int) prop(e, F_M_LIFESTATE, 0) == 0 ? 1 : 0).append(',').append((int) prop(e, F_M_NETWORKACTIVITY, 0))
-                .append(',').append(f(yaw(e)))
-                .append(',').append(f(prop(e, F_M_FLLASTATTACKTIME, 0f))).append(']');
+            if (life < 0) life = prop(e, F_M_LIFESTATE, 0);
+            StringBuilder h = pieceSb; h.setLength(0); p.kind = 1;
+            h.append('[').append(ix).append(',');
+            Fmt.append(h, xy ? cx : coord(e, 'X'), 1).append(',');
+            Fmt.append(h, xy ? cy : coord(e, 'Y'), 1).append(',')
+                .append((int) prop(e, F_M_IHEALTH, 0)).append(',').append((int) prop(e, F_M_IMAXHEALTH, 0)).append(',');
+            Fmt.append(h, prop(e, F_M_FLMANA, 0f), 1).append(',').append((int) prop(e, F_M_ICURRENTLEVEL, 0))
+                .append(',').append(life == 0 ? 1 : 0).append(',').append((int) prop(e, F_M_NETWORKACTIVITY, 0)).append(',');
+            Fmt.append(h, yaw(e), 1).append(',');
+            Fmt.append(h, prop(e, F_M_FLLASTATTACKTIME, 0f), 1).append(']');
             p.part = h.toString();
-        } else if (cls.equals("CDOTA_BaseNPC_Creep_Lane") || cls.equals("CDOTA_BaseNPC_Creep_Siege")) {
-            if ((int) prop(e, F_M_LIFESTATE, 0) != 0) return p;
-            float x = xy ? cx : coord(e, 'X'), y = xy ? cy : coord(e, 'Y');
+        } else if (ck == 2 || ck == 3) {
+            if (life < 0) life = prop(e, F_M_LIFESTATE, 0);
+            if (life != 0) return p;
+            float x = xy ? cx : (hasCell ? cellX * 128f + (Float) get(e, F_B_M_VECX) - 16384f : coord(e, 'X'));
+            float y = xy ? cy : (hasCell ? cellY * 128f + (Float) get(e, F_B_M_VECY) - 16384f : coord(e, 'Y'));
             if (!nearMid(x, y)) return p;
-            char kind = kind(e);
+            char kind = creepKindAt[ix];
+            if (kind == 0) creepKindAt[ix] = kind = ck == 3 ? 's' : (int) prop(e, F_M_IATTACKCAPABILITIES, 1) == 2 ? 'r' : 'm';
             stats(e, t, false);
-            StringBuilder c = new StringBuilder(); p.kind = 2; c.append('[').append(e.getIndex()).append(',').append((int) prop(e, F_M_ITEAMNUM, 0)).append(",\"").append(kind).append("\",")
-                .append(f(x)).append(',').append(f(y)).append(',').append((int) prop(e, F_M_IHEALTH, 0)).append(',')
-                .append((int) prop(e, F_M_IMAXHEALTH, 0)).append(',').append((int) prop(e, F_M_NETWORKACTIVITY, 0)).append(',')
-                .append(f(yaw(e))).append(',').append(f(prop(e, F_M_FLLASTATTACKTIME, 0f))).append(']');
+            if (team < 0) team = prop(e, F_M_ITEAMNUM, 0);
+            StringBuilder c = pieceSb; c.setLength(0); p.kind = 2;
+            c.append('[').append(ix).append(',').append(team).append(",\"").append(kind).append("\",");
+            Fmt.append(c, x, 1).append(',');
+            Fmt.append(c, y, 1).append(',').append((int) prop(e, F_M_IHEALTH, 0)).append(',')
+                .append((int) prop(e, F_M_IMAXHEALTH, 0)).append(',').append((int) prop(e, F_M_NETWORKACTIVITY, 0)).append(',');
+            Fmt.append(c, yaw(e), 1).append(',');
+            Fmt.append(c, prop(e, F_M_FLLASTATTACKTIME, 0f), 1).append(']');
             p.part = c.toString();
-        } else if (cls.equals("CDOTA_BaseNPC_Tower")) {
-            if ((int) prop(e, F_M_LIFESTATE, 0) != 0) return p;
-            StringBuilder tw = new StringBuilder(); p.kind = 3; tw.append('[').append(e.getIndex()).append(',').append((int) prop(e, F_M_ITEAMNUM, 0)).append(",")
-                .append(f(xy ? cx : coord(e, 'X'))).append(',').append(f(xy ? cy : coord(e, 'Y'))).append(',').append((int) prop(e, F_M_IHEALTH, 0)).append(',')
+        } else if (ck == 4) {
+            if (life < 0) life = prop(e, F_M_LIFESTATE, 0);
+            if (life != 0) return p;
+            if (team < 0) team = prop(e, F_M_ITEAMNUM, 0);
+            StringBuilder tw = pieceSb; tw.setLength(0); p.kind = 3;
+            tw.append('[').append(ix).append(',').append(team).append(',');
+            Fmt.append(tw, xy ? cx : coord(e, 'X'), 1).append(',');
+            Fmt.append(tw, xy ? cy : coord(e, 'Y'), 1).append(',').append((int) prop(e, F_M_IHEALTH, 0)).append(',')
                 .append(ent(prop(e, F_M_HTOWERATTACKTARGET, 0xFFFFFF))).append(']');
             p.part = tw.toString();
         }
         return p;
+    }
+
+    private static final String[][] TEAMS = {{"2", "CDOTA_DataRadiant"}, {"3", "CDOTA_DataDire"}};
+
+    private void appendVis(Entities entities, int[] buf, int n, StringBuilder dst) {
+        dst.setLength(0);
+        for (int ti = 0; ti < 2; ++ti) {
+            Entity data = single(entities, TEAMS[ti][1]);
+            if (data == null) continue;
+            StringBuilder seen = seenSb; seen.setLength(0);
+            int lastW = -1; long lastWord = 0L;
+            for (int i = 0; i < n; ++i) {
+                int ent = buf[i];
+                int wIdx = ent >>> 6;
+                if (wIdx != lastW) {
+                    lastW = wIdx;
+                    Object w = prop(data, F_VIS0 + wIdx, null);
+                    lastWord = w instanceof Number ? ((Number) w).longValue() : 0L;
+                }
+                if (((lastWord >>> (ent & 63)) & 1L) == 1L) {
+                    if (seen.length() > 0) seen.append(',');
+                    seen.append(ent);
+                }
+            }
+            if (dst.length() > 0) dst.append(',');
+            dst.append('"').append(TEAMS[ti][0]).append("\":[").append(seen).append(']');
+        }
     }
 
     @OnTickEnd
@@ -488,24 +647,40 @@ public class Lane {
         if (t > until) { done = true; throw new Items.Stop(); }  // nothing past until is written: the rest of the file unread
         if (live(t)) {  // the teams' data changed: its counters
             int dv = 0;
-            for (String d : new String[] {"CDOTA_DataRadiant", "CDOTA_DataDire"}) { Entity x = single(entities, d); if (x != null) dv += ver[x.getIndex()]; }
+            Entity dr = single(entities, "CDOTA_DataRadiant"), dd = single(entities, "CDOTA_DataDire");
+            if (dr != null) dv += ver[dr.getIndex()];
+            if (dd != null) dv += ver[dd.getIndex()];
             if (dv != dataVer) { dataVer = dv; counters(ctx, entities, t, ctx.getTick()); }
         }
         if (!live(t) || clock.paused() || ctx.getTick() - lastFrameTick < 3 || t <= lastFrameT + 1e-4f) return;  // no frames in a pause: t stands
         lastFrameTick = ctx.getTick(); lastFrameT = t;
-        StringBuilder h = new StringBuilder(), c = new StringBuilder(), tw = new StringBuilder(), v = new StringBuilder();
-        java.util.List<Integer> ents = new java.util.ArrayList<>();  // the frame's heroes, creeps and towers: their visibility below
-        java.util.List<Integer> wards = new java.util.ArrayList<>();  // the frame's wards near mid (the v line's kind 1, 2): their visibility, wv
+        StringBuilder h = hSb, c = cSb, tw = twSb, v = vSb;
+        h.setLength(0); c.setLength(0); tw.setLength(0); v.setLength(0);
+        int nEnts = 0, nWards = 0;
         for (int idx = wantedIdx.nextSetBit(0); idx >= 0; idx = wantedIdx.nextSetBit(idx + 1)) {  // entities.stream()'s order (by index), over the wanted classes' entities only
             Entity e = entities.getByIndex(idx);
-            if (e == null || !(e.getDtClass() == wantedClsAt[idx] ? wantedAt[idx] : wanted(e))) continue;
+            if (e == null) continue;
+            ClsInfo ci = e.getDtClass() == wantedClsAt[idx] ? clsInfoAt[idx] : clsInfo(e);
+            if (!ci.wanted) continue;
             Piece p = pieces[idx];
-            if (!metaDone || p == null || p.ver != ver[idx]) { p = piece(e, t); p.ver = ver[idx]; pieces[idx] = p; }
-            if (p.v != null) { if (v.length() > 0) v.append(','); v.append(p.v); if (p.ward) wards.add(idx); }
+            if (!metaDone || p == null || p.ver != ver[idx]) { p = piece(e, t, p, ci); p.ver = ver[idx]; pieces[idx] = p; }
+            if (p.v != null) {
+                if (v.length() > 0) v.append(',');
+                v.append(p.v);
+                if (p.ward) {
+                    if (nWards == wardsBuf.length) wardsBuf = java.util.Arrays.copyOf(wardsBuf, nWards * 2);
+                    wardsBuf[nWards++] = idx;
+                }
+            }
             StringBuilder to = p.kind == 1 ? h : p.kind == 2 ? c : p.kind == 3 ? tw : null;
-            if (to != null) { if (to.length() > 0) to.append(','); to.append(p.part); ents.add(idx); }
+            if (to != null) {
+                if (to.length() > 0) to.append(',');
+                to.append(p.part);
+                if (nEnts == entsBuf.length) entsBuf = java.util.Arrays.copyOf(entsBuf, nEnts * 2);
+                entsBuf[nEnts++] = idx;
+            }
         }
-        StringBuilder tv = new StringBuilder();  // the valid fog-of-war temp viewers near mid
+        StringBuilder tv = tvSb; tv.setLength(0);  // the valid fog-of-war temp viewers near mid
         Entity viewers = single(entities, "CDOTAFogOfWarTempViewers");
         if (viewers != null && viewers.getIndex() == tvIdx && ver[tvIdx] == tvVer) tv.append(tvStr);  // unchanged since the last frame: reuse it and skip the walk below
         else if (viewers != null) {  // its slot array outgrows a name lookup (clarity's field path limit): walk the set fields
@@ -529,41 +704,25 @@ public class Lane {
             tvIdx = viewers.getIndex(); tvVer = ver[tvIdx]; tvStr = tv.toString();
         }
         if (h.length() > 0) metaDone = true;
-        StringBuilder vis = new StringBuilder();  // each team's visibility of them: CDOTA_DataRadiant/Dire's m_bNPCVisibleState, a bit per entity index
-        for (String[] team : new String[][] {{"2", "CDOTA_DataRadiant"}, {"3", "CDOTA_DataDire"}}) {
-            Entity data = single(entities, team[1]);
-            if (data == null) continue;
-            StringBuilder seen = new StringBuilder();
-            for (int ent : ents) {
-                Object w = prop(data, F_VIS0 + ent / 64, null);
-                if (w instanceof Number && ((((Number) w).longValue() >>> (ent % 64)) & 1L) == 1L) {
-                    if (seen.length() > 0) seen.append(',');
-                    seen.append(ent);
-                }
-            }
-            if (vis.length() > 0) vis.append(',');
-            vis.append('"').append(team[0]).append("\":[").append(seen).append(']');
-        }
-        if (!wards.isEmpty()) {  // wv: each team's visibility of the wards (whether an enemy ward is seen)
-            StringBuilder wv = new StringBuilder();
-            for (String[] team : new String[][] {{"2", "CDOTA_DataRadiant"}, {"3", "CDOTA_DataDire"}}) {
-                Entity data = single(entities, team[1]);
-                if (data == null) continue;
-                StringBuilder seen = new StringBuilder();
-                for (int ent : wards) {
-                    Object w = prop(data, F_VIS0 + ent / 64, null);
-                    if (w instanceof Number && ((((Number) w).longValue() >>> (ent % 64)) & 1L) == 1L) { if (seen.length() > 0) seen.append(','); seen.append(ent); }
-                }
-                if (wv.length() > 0) wv.append(',');
-                wv.append('"').append(team[0]).append("\":[").append(seen).append(']');
-            }
-            pendingWv = "{\"k\":\"wv\",\"t\":" + t3(t) + "," + wv + "}";
-        }
-        line("{\"k\":\"f\",\"t\":" + t3(t) + ",\"h\":[" + h + "],\"c\":[" + c + "],\"tw\":[" + tw + "],\"vis\":{" + vis + "}}");
+        appendVis(entities, entsBuf, nEnts, visSb);
+        boolean hasWv = nWards > 0;
+        if (hasWv) appendVis(entities, wardsBuf, nWards, wvSb);
+        String ts = t3(t);
+        lineSb.setLength(0);
+        lineSb.append("{\"k\":\"f\",\"t\":").append(ts).append(",\"h\":[").append(h).append("],\"c\":[").append(c)
+            .append("],\"tw\":[").append(tw).append("],\"vis\":{").append(visSb).append("}}");
+        line(lineSb);
         int tod = get(clock.rules(), F_TOD);
-        line("{\"k\":\"v\",\"t\":" + t3(t) + ",\"tod\":" + Fmt.str(tod / 65536f, 4)
-            + ",\"u\":[" + v + "],\"tv\":[" + tv + "]}");
-        if (pendingWv != null) { line(pendingWv); pendingWv = null; }
+        lineSb.setLength(0);
+        lineSb.append("{\"k\":\"v\",\"t\":").append(ts).append(",\"tod\":");
+        Fmt.append(lineSb, tod / 65536f, 4);
+        lineSb.append(",\"u\":[").append(v).append("],\"tv\":[").append(tv).append("]}");
+        line(lineSb);
+        if (hasWv) {
+            lineSb.setLength(0);
+            lineSb.append("{\"k\":\"wv\",\"t\":").append(ts).append(',').append(wvSb).append('}');
+            line(lineSb);
+        }
     }
 
     @OnMessage(CDOTAUserMsg_TE_Projectile.class)

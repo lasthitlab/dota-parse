@@ -72,6 +72,7 @@ public class Items {
     private Entity rules, dataR, dataD;
     private final GameClock clock = new GameClock();
     private Context ctx;
+    private StringTable entityNamesTable, modNamesTable;
     private int lastPoll = -100, lastSecond = -100, lastHeroScan = -1000;
     boolean stopped;
     private final java.util.Set<Integer> runeOpen = new java.util.HashSet<>();  // runes with an a 1 line and no a 0 line yet
@@ -189,9 +190,9 @@ public class Items {
 
     private String name(Entity it, FieldPath fp) {
         return itemName.computeIfAbsent(it.getHandle(), h -> {
-            StringTable names = ctx.getProcessor(StringTables.class).forName("EntityNames");
+            if (entityNamesTable == null && ctx != null) entityNamesTable = ctx.getProcessor(StringTables.class).forName("EntityNames");
             Integer i = fp == null ? null : it.getPropertyForFieldPath(fp);
-            return names == null || i == null || i < 0 ? "?" : names.getNameByIndex(i);
+            return entityNamesTable == null || i == null || i < 0 ? "?" : entityNamesTable.getNameByIndex(i);
         });
     }
 
@@ -345,6 +346,7 @@ public class Items {
 
     @skadistats.clarity.processor.entities.OnEntityUpdated
     public void onUpdated(Context c, Entity e, FieldPath[] changed, int n) {
+        if (e == rules) clock.dirty();
         int ix = e.getIndex();
         ver[ix]++;
         Hero h = heroAt[ix];
@@ -404,8 +406,8 @@ public class Items {
             String n = modName.remove(key);
             return n == null ? "?" : n;
         }
-        StringTable names = ctx == null ? null : ctx.getProcessor(StringTables.class).forName("ModifierNames");
-        String n = names == null ? "?" : names.getNameByIndex(cls);
+        if (modNamesTable == null && ctx != null) modNamesTable = ctx.getProcessor(StringTables.class).forName("ModifierNames");
+        String n = modNamesTable == null ? "?" : modNamesTable.getNameByIndex(cls);
         modName.put(key, n);
         return n;
     }

@@ -58,6 +58,35 @@ def _build_one(args: tuple[int, Path, Path, list[dict], str]) -> tuple[int, list
     }
 
 
+def _check_and_build_one(args: tuple[int, Path, Path, list[dict], str]) -> tuple[int, dict[str, list[str]], list[str], dict]:
+    k, out_k, raw, ch, until = args
+    t0 = time.time()
+    until_f = float(until)
+    os.environ["DOTAPARSE_UNTIL"] = until
+    build_mod.UNTIL = until_f
+    fail: dict[str, list[str]] = {}
+
+    def _precheck(d: Path, g: dict):
+        r, parsed = datacheck.game(d, g["id"], g["pair"], until_f, g["build"], _return_parsed=True)
+        if r["fail"]:
+            fail[str(g["id"])] = r["fail"]
+            return False, None
+        return True, parsed
+
+    res = build_mod.build(out_k, [raw], None, recs=ch, quiet=True, precheck=_precheck)
+    if res["G"] == 0:
+        return k, fail, res["out"], {"c": k, "empty": True}
+    if not res["attacks_rows"]:
+        raise RuntimeError(f"{out_k.parent.parent.name}/c{k}: no attacks rows for {res['G']} episodes")
+    return k, fail, res["out"], {
+        "c": k,
+        "G": res["G"],
+        "attacks_rows": res["attacks_rows"],
+        "attacks_stats": res["attacks_stats"],
+        "s": round(time.time() - t0, 1),
+    }
+
+
 def _default_workers() -> int:
     env_w = os.environ.get("DOTAPARSE_WORKERS")
     if env_w:
@@ -67,6 +96,7 @@ def _default_workers() -> int:
 
 def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers: int | None = None) -> dict:
     """A pack's games (raw parse files in d/raw) -> d/out/cK built Parquet chunks (including attacks.parquet)."""
+    import shutil
     d = d.resolve()
     raw = d / "raw"
     (raw / "manifest").write_text(json.dumps({"pack": rel or str(d), "games": recs}))
@@ -74,33 +104,47 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers
     if pack_chk["fail"]:
         raise RuntimeError(f"{d.name}: datacheck pack-level {pack_chk}")
 
-    until_f = float(recipe.until)
     w_count = _default_workers() if workers is None else max(1, int(workers))
 
-    # 1. Per-game datacheck (parallel across workers)
-    chk_tasks = [(raw, g, until_f) for g in recs]
-    if w_count == 1 or len(chk_tasks) <= 1:
-        chk_res = [_check_one(t) for t in chk_tasks]
+    # Single-pass datacheck + build per chunk (reads and parses each JSONL file once).
+    k_ = max(1, -(-len(recs) // recipe.chunk))
+    tasks = [(k, d / "out" / f"c{k}", raw, recs[k::k_], recipe.until) for k in range(k_)]
+    if w_count == 1 or len(tasks) <= 1:
+        res_list = [_check_and_build_one(t) for t in tasks]
     else:
-        with ProcessPoolExecutor(max_workers=min(w_count, len(chk_tasks))) as pool:
-            chk_res = list(pool.map(_check_one, chk_tasks))
-    fail = {gid: fl for gid, fl in chk_res if fl}
+        with ProcessPoolExecutor(max_workers=min(w_count, len(tasks)), max_tasks_per_child=4) as pool:
+            res_list = list(pool.map(_check_and_build_one, tasks))
+
+    fail: dict[str, list[str]] = {}
+    for _, fl, _, _ in res_list:
+        fail.update(fl)
+    # Preserve manifest order for fail keys
+    fail = {str(g["id"]): fail[str(g["id"])] for g in recs if str(g["id"]) in fail}
     (d / "excl").write_text("".join(f"{i}\n" for i in fail))
 
-    # 2. Build chunks in parallel (recycled workers bound peak RSS; zero symlinks, single JSONL pass per game)
-    games = [x for x in recs if str(x["id"]) not in fail]
-    k_ = max(1, -(-len(games) // recipe.chunk))
-    bld_tasks = [(k, d / "out" / f"c{k}", raw, games[k::k_], recipe.until) for k in range(k_)]
-    if w_count == 1 or len(bld_tasks) <= 1:
-        bld_res = [_build_one(t) for t in bld_tasks]
-    else:
-        with ProcessPoolExecutor(max_workers=min(w_count, len(bld_tasks)), max_tasks_per_child=4) as pool:
-            bld_res = list(pool.map(_build_one, bld_tasks))
+    # Rare fallback: if any game failed datacheck in a multi-chunk pack, rebuild with exact games[k::k_new] chunking
+    if fail and k_ > 1:
+        games = [x for x in recs if str(x["id"]) not in fail]
+        k_new = max(1, -(-len(games) // recipe.chunk))
+        if (d / "out").exists():
+            shutil.rmtree(d / "out")
+        bld_tasks = [(k, d / "out" / f"c{k}", raw, games[k::k_new], recipe.until) for k in range(k_new)]
+        if w_count == 1 or len(bld_tasks) <= 1:
+            bld_res = [_build_one(t) for t in bld_tasks]
+        else:
+            with ProcessPoolExecutor(max_workers=min(w_count, len(bld_tasks)), max_tasks_per_child=4) as pool:
+                bld_res = list(pool.map(_build_one, bld_tasks))
+        bld_res.sort(key=lambda x: x[0])
+        outs, chunks = [], []
+        for _, lines, info in bld_res:
+            outs.extend(lines)
+            chunks.append(info)
+        return {"fail": fail, "until": recipe.until, "out": outs, "chunks": chunks}
 
-    bld_res.sort(key=lambda x: x[0])
+    res_list.sort(key=lambda x: x[0])
     outs: list[str] = []
     chunks: list[dict] = []
-    for _, lines, info in bld_res:
+    for _, _, lines, info in res_list:
         outs.extend(lines)
         chunks.append(info)
     return {"fail": fail, "until": recipe.until, "out": outs, "chunks": chunks}

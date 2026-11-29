@@ -35,9 +35,10 @@ from pathlib import Path
 from dotaparse import vocab as vocab_
 
 try:  # orjson parses the sidecar lines much faster than the stdlib and gives the same values
-    from orjson import loads as _loads
+    from orjson import loads as _oloads
 except ImportError:  # pragma: no cover
-    from json import loads as _loads
+    import json as _json
+    _oloads = None
 
 # the range bonuses (items in the main slots; modifiers) are the game KV set's: dotabc game.json "range_bonus"
 MAKES_RANGED = {"modifier_dragon_knight_dragon_form"}
@@ -69,26 +70,42 @@ class ItemsFile:
         path: the sidecar; a ".zst" file is decompressed with the zstd command.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, parsed: list[dict] | None = None):
+        if parsed is not None:
+            self._raw: dict[bytes, list[tuple[int, bytes]]] = defaultdict(list)
+            self._parsed: dict[bytes, list[tuple[int, dict]]] = defaultdict(list)
+            for i, d in enumerate(parsed):
+                kb = d["k"].encode("ascii")
+                self._parsed[kb].append((i, d))
+            return
         path = Path(path)
         if path.suffix == ".zst":
             import subprocess
             raw = subprocess.run(["zstd", "-dcq", str(path)], stdout=subprocess.PIPE, check=True).stdout
         else:
             raw = path.read_bytes()
-        self._raw: dict[bytes, list[tuple[int, bytes]]] = defaultdict(list)
+        self._raw = defaultdict(list)
         for i, line in enumerate(raw.splitlines()):
             self._raw[line[6:line.find(b'"', 6)] if line[:6] == b'{"k":"' else b""].append((i, line))
-        self._parsed: dict[bytes, list[tuple[int, dict]]] = {}
+        self._parsed = {}
 
     def _kind(self, k: bytes) -> list[tuple[int, dict]]:
         p = self._parsed.get(k)
         if p is None:
-            p = self._parsed[k] = [(i, _loads(line)) for i, line in self._raw[k]]
+            raw = self._raw[k]
+            if not raw:
+                p = self._parsed[k] = []
+            elif _oloads is not None:
+                p = self._parsed[k] = [(i, _oloads(line)) for i, line in raw]
+            else:
+                parsed = _json.loads("[" + ",".join(line.decode("utf-8") for _, line in raw) + "]")
+                p = self._parsed[k] = [(i, d) for (i, _), d in zip(raw, parsed)]
         return p
 
     def exact(self, kind: bytes) -> list[dict]:
         """The parsed lines of exactly one kind (b"u" does not include b"uc"), in file order."""
+        if kind in self._parsed:
+            return [d for _, d in self._parsed[kind]]
         return [d for _, d in self._kind(kind)] if kind in self._raw else []
 
 
@@ -267,17 +284,20 @@ class Instances:
         Returns:
             The segment list, or None when t is outside BUCKETS (the caller then scans all segments).
         """
-        q = math.floor(t)
-        if not BUCKETS[0] <= q < BUCKETS[1]:
+        q = int(math.floor(t))
+        b0, b1 = BUCKETS
+        if not b0 <= q < b1:
             return None
         bk = self._bk.get(ent)
         if bk is None:
-            bk = self._bk[ent] = defaultdict(list)
+            nb = b1 - b0
+            bk = self._bk[ent] = [[] for _ in range(nb)]
             for seg in self.seg.get(ent, ()):  # a segment is active at t when t0 - 1e-4 <= t < t1 - 1e-4
-                lo, hi = math.floor(seg[0] - 1e-4), math.floor(min(seg[1] - 1e-4, BUCKETS[1]))
-                for b in range(max(lo, BUCKETS[0]), min(hi, BUCKETS[1] - 1) + 1):
+                lo = max(int(math.floor(seg[0] - 1e-4)), b0) - b0
+                hi = min(int(math.floor(min(seg[1] - 1e-4, b1))), b1 - 1) - b0
+                for b in range(lo, hi + 1):
                     bk[b].append(seg)
-        return bk.get(q, ())
+        return bk[q - b0]
 
     def alive(self, ent: int, t: float):
         """The segments of the instances alive on an entity at parse time t, in seg's order.
@@ -295,11 +315,16 @@ class Instances:
         if ent not in self.seg:  # most creeps have no segment at all
             return
         segs = self._bucket(ent, t)
-        for g in self.seg[ent] if segs is None else segs:
-            if g[0] > t + 1e-4:
+        if segs is None:
+            segs = self.seg[ent]
+        t_hi = t + 1e-4
+        t_lo = t - 1e-4
+        t_off = t + self.offset
+        for g in segs:
+            if g[0] > t_hi:
                 break
             if t < g[1] - 1e-4:
-                el = t + self.offset - g[5]
+                el = t_off - g[5]
                 if g[4] > 1.0 and g[4] - el <= 0:
                     continue
                 yield g, el
@@ -316,9 +341,29 @@ class Instances:
             creation (at least 0); remaining is duration - age (at least 0) for a timed instance and -(1 + age) for a
             permanent one (GetModifierRemainingDuration's values).
         """
+        if ent not in self.seg:
+            return []
+        segs = self._bucket(ent, t)
+        if segs is None:
+            segs = self.seg[ent]
+        if not segs:
+            return []
+        t_hi = t + 1e-4
+        t_off = t + self.offset
         out = []
-        for (t0, t1, n, ix, d, ct, st), el in self.alive(ent, t):
-            rem = max(d - el, 0.0) if d > 0 else -(1.0 + max(el, 0.0))
-            out.append((ct, ix, n, max(el, 0.0), rem, st))
-        out.sort()
+        for g in segs:
+            if g[0] > t_hi:
+                break
+            if t < g[1] - 1e-4:
+                el = t_off - g[5]
+                d = g[4]
+                if d > 1.0 and d - el <= 0:
+                    continue
+                age = el if el > 0.0 else 0.0
+                rem = (d - el if d > el else 0.0) if d > 0 else -(1.0 + age)
+                out.append((g[5], g[3], g[2], age, rem, g[6]))
+        if not out:
+            return []
+        if len(out) > 1:
+            out.sort()
         return [(n, ix, age, rem, st) for _, ix, n, age, rem, st in out]

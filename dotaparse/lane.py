@@ -42,9 +42,9 @@ class Vision:
 
 
 try:  # orjson parses lane files several times faster than json, with the same values
-    from orjson import loads as _loads
+    from orjson import loads as _oloads
 except ImportError:
-    _loads = json.loads
+    _oloads = None
 
 
 def load(path: Path, skip: frozenset[bytes] = frozenset()) -> dict:
@@ -58,16 +58,35 @@ def load(path: Path, skip: frozenset[bytes] = frozenset()) -> dict:
         {"heroes": {ent: hero line}, "frames": [frame lines in file order], "ev": {kind: [event lines]}}.
     """
     heroes, frames, ev = {}, [], defaultdict(list)
-    for line in path.read_bytes().splitlines():
-        if skip and line[6:line.find(b'"', 6)] in skip and line[:6] == b'{"k":"':
-            continue
-        r = _loads(line)
-        if r["k"] == "hero":
-            heroes[r["ent"]] = r
-        elif r["k"] == "f":
+    if _oloads is not None:
+        for line in path.read_bytes().splitlines():
+            if skip and line[6:line.find(b'"', 6)] in skip and line[:6] == b'{"k":"':
+                continue
+            r = _oloads(line)
+            k = r["k"]
+            if k == "f":
+                frames.append(r)
+            elif k == "hero":
+                heroes[r["ent"]] = r
+            else:
+                ev[k].append(r)
+        return {"heroes": heroes, "frames": frames, "ev": ev}
+    raw_lines = path.read_text(encoding="utf-8").splitlines()
+    if skip:
+        skip_s = frozenset(k.decode("ascii") for k in skip)
+        kept = [l for l in raw_lines if l and not (l[:6] == '{"k":"' and l[6:l.find('"', 6)] in skip_s)]
+    else:
+        kept = [l for l in raw_lines if l]
+    if not kept:
+        return {"heroes": heroes, "frames": frames, "ev": ev}
+    for r in json.loads("[" + ",".join(kept) + "]"):
+        k = r["k"]
+        if k == "f":
             frames.append(r)
+        elif k == "hero":
+            heroes[r["ent"]] = r
         else:
-            ev[r["k"]].append(r)
+            ev[k].append(r)
     return {"heroes": heroes, "frames": frames, "ev": ev}
 
 

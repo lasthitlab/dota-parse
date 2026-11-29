@@ -488,17 +488,20 @@ class Abil:
         path: the ability sidecar.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, parsed: list[dict] | None = None):
         self.lines: dict[tuple[int, int], list[dict]] = defaultdict(list)
         self.t: dict[tuple[int, int], list[float]] = defaultdict(list)
         self.by_ai: dict[tuple[int, int], tuple[int, str]] = {}
-        for l in path.read_bytes().splitlines():
-            r = _loads(l)
-            if r["k"] == "ab":
+        if parsed is None:
+            raw_lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l]
+            parsed = json.loads("[" + ",".join(raw_lines) + "]") if raw_lines else []
+        for r in parsed:
+            k = r["k"]
+            if k == "ab":
                 key = (r["e"], r["s"])
                 self.lines[key].append(r); self.t[key].append(r["t"])
                 self.by_ai[(r["e"], r["ai"])] = (r["s"], r["n"])
-            elif r["k"] == "gone":
+            elif k == "gone":
                 key = (r["e"], r["s"])
                 self.lines[key].append({"gone": True, "t": r["t"]}); self.t[key].append(r["t"])
         # rows_at's values per line, computed once instead of reading the dicts at every step and slot
@@ -506,9 +509,16 @@ class Abil:
             key: [None if r.get("gone") or r["n"].startswith("special_bonus") or r["n"] == "generic_hidden" else
                   (AB_ID.get(r["n"], 0), r["l"], r["ph"], r["cd"], r["t"], r["mc"], r["ch"], r["hd"], r["ac"], r["tg"], r["au"])
                   for r in ls] for key, ls in self.lines.items()}
+        by_hero: dict[int, list[tuple[int, list[float], list]]] = defaultdict(list)
+        for (hero, s), ts in self.t.items():
+            if 0 <= s < NSLOT and ts:
+                by_hero[hero].append((s, ts, self.pre[(hero, s)]))
+        for v in by_hero.values():
+            v.sort(key=lambda x: x[0])
+        self.by_hero: dict[int, list[tuple[int, list[float], list]]] = dict(by_hero)
 
 
-def rows_at(ab: Abil, ep: int, step: int, hero: int, who: int, t: float, mana: float) -> list[tuple]:
+def rows_at(ab: Abil, ep: int, step: int, hero: int, who: int, t: float, mana: float, out: list | None = None) -> list[tuple]:
     """A hero's abil.parquet rows at one step.
 
     Args:
@@ -519,32 +529,45 @@ def rows_at(ab: Abil, ep: int, step: int, hero: int, who: int, t: float, mana: f
         who: 0 our hero (every field), 1 theirs (only what the UI shows: see the module docstring).
         t: the step frame's parse time (s).
         mana: the hero's current mana (for ok).
+        out: optional list to append into in place (avoids per-step list allocation).
 
     Returns:
         One ABIL_COLS tuple per ability slot that holds an ability.
     """
-    out = []
-    tl, pl = ab.t, ab.pre
+    slots = ab.by_hero.get(hero)
+    if out is None:
+        out = []
+    if not slots:
+        return out
+    append = out.append
     tq = t + 1e-3
-    for s in range(NSLOT):  # Abil.slot inlined (it is called for every slot of every step); values from Abil.pre
-        key = (hero, s)
-        ts = tl.get(key)
-        if not ts:
-            continue
-        i = bisect.bisect_right(ts, tq) - 1
-        if i < 0:
-            continue
-        p = pl[key][i]
-        if p is None:  # gone, a talent, generic_hidden
-            continue
-        abid, l, ph, rcd, rt, mc, ch, hd, ac, tg, au = p
-        if who:  # theirs: what a human sees in the UI. No level, castable, cooldown, mana cost or charges (the last two
-            # reveal the level); the id, behaviour flags and phase (a visible animation) are kept
-            out.append((ep, step, who, s, abid, 0, ph, -1, 0, 0, 0, hd, ac, tg, au))  # ch 0 too
-            continue
-        cd = max(0.0, rcd - (t - rt))
-        ok = int(l > 0 and ac == 1 and cd <= 0 and mana >= mc)
-        out.append((ep, step, who, s, abid, l, ph, min(32767, int(round(cd * 10))), mc, ok, ch, hd, ac, tg, au))
+    bisect_r = bisect.bisect_right
+    if who:
+        for s, ts, pl in slots:
+            i = bisect_r(ts, tq) - 1
+            if i < 0:
+                continue
+            p = pl[i]
+            if p is None:
+                continue
+            append((ep, step, 1, s, p[0], 0, p[2], -1, 0, 0, 0, p[7], p[8], p[9], p[10]))
+    else:
+        for s, ts, pl in slots:
+            i = bisect_r(ts, tq) - 1
+            if i < 0:
+                continue
+            p = pl[i]
+            if p is None:
+                continue
+            abid, l, ph, rcd, rt, mc, ch, hd, ac, tg, au = p
+            cd = rcd - (t - rt)
+            if cd < 0.0:
+                cd = 0.0
+            ok = 1 if (l > 0 and ac == 1 and cd <= 0.0 and mana >= mc) else 0
+            cd10 = int(round(cd * 10))
+            if cd10 > 32767:
+                cd10 = 32767
+            append((ep, step, 0, s, abid, l, ph, cd10, mc, ok, ch, hd, ac, tg, au))
     return out
 
 
@@ -670,8 +693,23 @@ def clock_ok(frames: list[dict]) -> bool:
     return all(b > a for a, b in zip(t, t[1:]))
 
 
+def _lane_from_rows(rows: list[dict], skip: frozenset[bytes] = LANE_SKIP) -> dict:
+    """Group pre-parsed lane JSONL rows into lane.load()'s dict (skipping unused kinds)."""
+    skip_s = frozenset(k.decode("ascii") for k in skip) if skip else frozenset()
+    heroes, frames, ev = {}, [], defaultdict(list)
+    for r in rows:
+        k = r["k"]
+        if k == "f":
+            frames.append(r)
+        elif k == "hero":
+            heroes[r["ent"]] = r
+        elif k not in skip_s:
+            ev[k].append(r)
+    return {"heroes": heroes, "frames": frames, "ev": ev}
+
+
 def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset(), skipped: dict | None = None,
-             recs: list[dict] | None = None):
+             recs: list[dict] | None = None, precheck=None):
     """Yield the episodes of the packs' games.
 
     Args:
@@ -680,6 +718,7 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
         exclude: game ids to skip (datacheck's failures).
         skipped: counts of skipped games by reason ("excluded", "clock", "horn_origin"), updated in place.
         recs: optional game records list; when given, reads those games from dirs[0] without a manifest file.
+        precheck: optional callable(d, g) -> (ok: bool, parsed: dict | None) to validate and reuse parsed JSONL in one pass.
 
     Yields:
         (x, demo, orders, ab) per episode: x the episode's fields (id, start, match, pov, hero, them, fold, split, horn
@@ -701,7 +740,13 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
                 skipped["excluded"] = skipped.get("excluded", 0) + 1
                 continue
             lane_p, abil_p = d / f"{g['id']}.jsonl", d / f"{g['id']}.abil.jsonl"
-            data = load(lane_p, LANE_SKIP)
+            parsed = None
+            if precheck is not None:
+                ok_chk, parsed = precheck(d, g)
+                if not ok_chk:
+                    skipped["excluded"] = skipped.get("excluded", 0) + 1
+                    continue
+            data = _lane_from_rows(parsed["lane"], LANE_SKIP) if parsed is not None else load(lane_p, LANE_SKIP)
             if not clock_ok(data["frames"]):
                 skipped["clock"] = skipped.get("clock", 0) + 1
                 continue
@@ -717,9 +762,9 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
                     ents[h["team"]] = e
             if set(ents) != {2, 3}:
                 raise ValueError(f"{g['id']}: the pair {pair} not among the heroes")
-            ab = Abil(abil_p)
+            ab = Abil(abil_p, parsed=parsed["abil"] if parsed is not None else None)
             items_p = d / f"{g['id']}.items.jsonl"
-            isrc = hero_mods.ItemsFile(items_p)  # read once, each line parsed once, shared by its four readers
+            isrc = hero_mods.ItemsFile(items_p, parsed=parsed["items"] if parsed is not None else None)  # read once, each line parsed once, shared by its four readers
             if g.get("build") is None:
                 raise ValueError(f"{g['id']}: no build in {d / 'manifest'} (its KV set and map pick the game values)")
             kvs, ground, spots = vocab.kv_set(g["build"]), maps.ground_file(g["build"]), maps.rune_spots(g["build"])
@@ -812,7 +857,7 @@ def cols(rows: list[tuple], n: int) -> list:
 
 
 def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset(),
-          recs: list[dict] | None = None, quiet: bool = False) -> dict:
+          recs: list[dict] | None = None, quiet: bool = False, precheck=None) -> dict:
     """Build the tables of the module docstring (including attacks.parquet) into out/train and out/test.
 
     Args:
@@ -822,6 +867,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         exclude: game ids to skip.
         recs: optional game records list (reads from dirs[0] without a manifest file).
         quiet: suppress stdout summary prints (still returned in result["out"]).
+        precheck: optional callable(d, g) -> (ok, parsed) for single-pass datacheck + build.
     """
     import gc
     import pyarrow as pa
@@ -831,13 +877,13 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
     was_gc = gc.isenabled()
     gc.disable()  # a pack's ~1M parsed JSON objects make the cyclic GC rescan the growing heap; the build creates no cycles
     try:
-        return _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids)
+        return _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids, precheck=precheck)
     finally:
         if was_gc:
             gc.enable()
 
 
-def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids) -> dict:
+def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids, precheck=None) -> dict:
     us_, ss, gs = stepdata.schemas()
     us_ = pa.schema(list(us_) + [pa.field("act", pa.int16()), pa.field("lage", pa.uint8()), pa.field("inc", pa.uint8()),
                                  pa.field("sp", pa.uint8()), pa.field("sx", pa.int16()), pa.field("sy", pa.int16())]
@@ -894,10 +940,10 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
     bd_game: list = [None, None]
     att_seen: set = set()
     att_stats: Counter = Counter()
-    for x, demo, orders, ab in episodes(dirs, heroes, exclude, skipped, recs=recs):
+    for x, demo, orders, ab in episodes(dirs, heroes, exclude, skipped, recs=recs, precheck=precheck):
         a = acc[x["split"]]
         ep = len(a["E"])
-        U, grounds, n = demo.episode(ep, x["start"], sec)
+        U, grounds, n = demo.episode(ep, x["start"], sec, rings=False)
         if U is None:
             U = {c: np.zeros(0, np.float64 if c == "_t" else np.int64) for c in UCOLS0 + ("_ent", "_t")}
         NU = len(U["ep"])
@@ -913,39 +959,63 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             if bd_game[0] != x["match"]:
                 bd_game[:] = [x["match"], backdoor(demo.frames, ab.kvs, {e for e, (_, tier) in demo.tower_tiers.items() if tier >= 2}, demo._flat())]
             bdp = demo._bdp = bd_game[1]
-        fs = [demo.frames[demo.frame_index(x["start"] + s_ * obs.STEP)] for s_ in range(n)]  # each step's frame
+        fs = [demo.frames[k] for k in demo._last_fi]  # each step's frame (reused from demo.episode)
         RB, LVL, BD = np.zeros(NU, np.int64), np.zeros(NU, np.int64), np.zeros(NU, np.int64)
         # range bonus and level (heroes), backdoor (towers), vitals and modifiers, for the unit rows that can have
         # any: a hero, a tower, or a seen (or our own) unit with modifier segments; the rest get no modifier row anyway
-        segs = np.fromiter(side.seg.keys(), np.int64, len(side.seg)) if side.seg else np.zeros(0, np.int64)
+        side_seg = side.seg
+        segs = np.fromiter(side_seg.keys(), np.int64, len(side_seg)) if side_seg else np.zeros(0, np.int64)
         cand = np.flatnonzero((u_kind <= 1) | (u_kind == obs.TOWER) | (((u_seen != 0) | (u_ent == -1)) & np.isin(u_ent_, segs)))
         u_t, u_proj = U["_t"], U["proj"]
+        inst_at = side.inst.at
+        range_mods = side.range_mods
+        range_items = side.items
+        makes_ranged = hero_mods.MAKES_RANGED
+        vit_at = ab.vit.at
+        tower_tiers = demo.tower_tiers
+        demo_ours = demo.ours
+        mi_out = a["MI"]
+        mi_append = mi_out.append
         for i, step, kind, ent, rent, seen_, t, proj in zip(cand.tolist(), u_step[cand].tolist(), u_kind[cand].tolist(), u_ent_[cand].tolist(),
                                                             u_ent[cand].tolist(), u_seen[cand].tolist(), u_t[cand].tolist(), u_proj[cand].tolist()):
-            ms = side.mods(ent, t) if kind <= 1 or seen_ or rent == -1 else None  # once per row, for range and modifiers
+            insts = inst_at(ent, t) if (ent in side_seg and (kind <= 1 or seen_ or rent == -1)) else ()
             if kind <= 1:
                 hs = frame_heroes(fs[step])
-                RB[i] = side.range_bonus(ent, t, proj > 0, ms)
+                on = {x[0] for x in insts if x[0] in range_mods}
+                rb_v = sum(range_mods[nm] for nm in on) if on else 0
+                if proj > 0 or (on and (on & makes_ranged)):
+                    its = range_items.get(ent)
+                    if its:
+                        rb_v += max((v for t0, t1, v in its if t0 <= t + 1e-4 < t1), default=0)
+                RB[i] = rb_v
                 h_ = hs.get(ent)
                 LVL[i] = h_[6] if h_ is not None else 0
                 if h_ is not None:  # a hero's vitals (written into XW below)
-                    mm, hr, mr = ab.vit.at(ent, t)
+                    mm, hr, mr = vit_at(ent, t)
                     vit.append((i, h_[3], h_[4], h_[5], mm, 100 * hr, 100 * mr))  # converted to int16 below, all at once
-            elif kind == obs.TOWER and bdp and demo.tower_tiers.get(ent, (0, 1))[1] >= 2:
+            elif kind == obs.TOWER and bdp and tower_tiers.get(ent, (0, 1))[1] >= 2:
                 BD[i] = int(on_at(bdp.get(ent, ()), t))
                 # a tier 1 tower has none: replays add modifier_backdoor_protection_active to the tier 2+ towers only
             if not seen_ and rent != -1:  # an unseen unit shows no modifiers, as in the bot API (its tower rows included)
                 continue
             # mods_inst.parquet: every alive modifier instance on the unit row (downstream derives mods if needed)
-            for n_, ix_, age, rem, st in side.inst.at(ent, t):
+            for n_, ix_, age, rem, st in insts:
                 mid = mod_ids.get(n_)
-                if mid and (n_ not in own_only or ent == demo.ours):
-                    a["MI"].append((ep, step, rent, mid, ix_, min(int(round(age * 10)), 32767), max(-32768, min(32767, int(round(rem * 10)))), min(st, 32767)))
+                if mid and (n_ not in own_only or ent == demo_ours):
+                    age10 = int(round(age * 10))
+                    if age10 > 32767: age10 = 32767
+                    rem10 = int(round(rem * 10))
+                    if rem10 < -32768: rem10 = -32768
+                    elif rem10 > 32767: rem10 = 32767
+                    st_ = st if st <= 32767 else 32767
+                    row_mi = (ep, step, rent, mid, ix_, age10, rem10, st_)
+                    mi_append(row_mi)
                     if rent == -2:
-                        them_inst[step].append(a["MI"][-1][3:])
+                        them_inst[step].append(row_mi[3:])
         U["rngb"], U["hlvl"], U["bdp"] = RB, LVL, BD
         # their hero's memory, the rune spots and the ground's world columns
-        alive = [any(h[0] == demo.them and h[7] for h in f_["h"]) for f_ in fs]
+        demo_them = demo.them
+        alive = [bool((h_ := frame_heroes(f_).get(demo_them)) is not None and h_[7]) for f_ in fs]
         # WHOLE_UCOLS for the ordinary rows: world frame columns, fog 0, a hero's vitals, no rune (merged in whole_units)
         XW = np.zeros((NU, len(WHOLE_UCOLS)), np.int64); XW[:, :6] = demo.world_rows; XW[:, WHOLE_UCOLS.index("rty")] = -1
         if vit:  # obs.i16's conversion: round half to even, then clip (np.rint rounds the same way)
@@ -963,7 +1033,9 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
                           ab.spots))
         a["fog_rows"] = a.get("fog_rows", 0) + len(fog)
         gst = grounds[:, 1].tolist()
-        ta = np.array([(obs.i16(10000 * (demo.vision.lines[demo.vision.at(fs[s_]["t"])]["tod"] if demo.vision.lines else 0)), int(alive[s_]))
+        vlines = demo.vision.lines
+        vidx = demo._last_vi
+        ta = np.array([(obs.i16(10000 * (vlines[vidx[s_]]["tod"] if vlines else 0)), int(alive[s_]))
                        for s_ in gst], np.int64).reshape(len(gst), 2)
         # dynamic globals only (ep, step, mana, tod, alive); static ground-height rings are derived downstream from dotatables.maps
         grounds = np.concatenate([grounds[:, :2], grounds[:, -1:], ta], 1)
@@ -990,12 +1062,13 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         ck_ = click_rows(ep, demo.ours, clicks_all, x["start"], x["start"] + sec, {}, in_od)
         a["CK"] += ck_
         seen_them = set(u_step[(u_kind == 1) & (u_seen != 0)].tolist())  # steps they are seen (not remembered-row steps)
+        a_out = a["A"]
         for step in grounds[:, 1].tolist():
             f = fs[step]
             hs = frame_heroes(f)
-            a["A"] += rows_at(ab, ep, step, demo.ours, 0, f["t"], hs[demo.ours][5])
+            rows_at(ab, ep, step, demo.ours, 0, f["t"], hs[demo.ours][5], a_out)
             if step in seen_them and demo.them in hs:
-                a["A"] += rows_at(ab, ep, step, demo.them, 1, f["t"], hs[demo.them][5])
+                rows_at(ab, ep, step, demo.them, 1, f["t"], hs[demo.them][5], a_out)
         item_names = {ev[2]: ev[1] for slots in ab.isc.slots.get(demo.ours, {}).values() for ev in slots if ev[1] and ev[2] >= 0}
         # orders.parquet: every raw hero order in 0..UNTIL (world coords only; cleaning & lane rotation run downstream)
         for o in od:
