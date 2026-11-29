@@ -15,6 +15,9 @@ import skadistats.clarity.model.FieldPath;
  *  now() must be called every tick (from OnTickEnd), so that the first tick of a pause is seen. */
 final class GameClock {
     static final float TICK = 1f / 30f;
+    /** The parse's horizon (s from the horn): -Ddotaparse.until, default 360 as dotaparse's. Every parser writes lines
+     *  up to it and the first tick past it ends the pass. */
+    static final float UNTIL = Float.parseFloat(System.getProperty("dotaparse.until", "360"));
     private Entity rules;
     private FieldPath fpStart, fpTotal, fpPaused;
     private int pauseBegin = -1;

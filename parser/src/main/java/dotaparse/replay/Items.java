@@ -11,27 +11,20 @@ import skadistats.clarity.processor.entities.UsesEntities;
 import skadistats.clarity.processor.modifiers.OnModifierTableEntry;
 import skadistats.clarity.processor.reader.OnTickEnd;
 import skadistats.clarity.processor.runner.Context;
-import skadistats.clarity.processor.runner.SimpleRunner;
 import skadistats.clarity.processor.stringtables.StringTables;
 import skadistats.clarity.processor.stringtables.UsesStringTable;
-import skadistats.clarity.source.MappedFileSource;
 import skadistats.clarity.wire.dota.common.proto.DOTAModifiers.CDOTAModifierBuffTableEntry;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /** A sidecar to Lane's file with what Lane leaves out: every hero's inventory, the modifiers on units near mid, resources,
  *  gold, trees, runes and power-rune sight. Written to DEMO.items.jsonl on the same clock as Lane (GameClock, t with 3
- *  decimals), one JSON line per change, for -90 <= t <= UNTIL (-Ddotaparse.until, default 600 s); the parse stops at the
+ *  decimals), one JSON line per change, for -90 <= t <= UNTIL (GameClock.UNTIL: -Ddotaparse.until, default 360 s); the parse stops at the
  *  first tick past UNTIL. Read by dotaparse.item_obs, dotaparse.hero_mods and dotaparse.rune_obs. Line kinds:
  *    hero  a hero first seen: {"k":"hero","ent","class","team","pid"}
  *    i   an inventory slot changed (polled every 3 ticks): {"k":"i","t","e","s","n","id","c","cd","cl","pt"}: e hero ent,
@@ -65,17 +58,12 @@ import java.util.Map;
  *    q   each team's sight of the two power-rune spots, when it changes (RuneFog):
  *        {"k":"q","t":T,"tm":TEAM,"a":[A0,A1],"r":[[ENT,P],..]}; see RuneFog.
  *
- *  java ... dotaparse.replay.Items [THREADS] < paths: one long-running JVM that reads demo paths from stdin, one per line
- *  (DEMO.dem is written to DEMO.items.jsonl through a .tmp file), and prints "ITEMS OK path seconds" or
- *  "ITEMS FAIL path why" per demo, flushed, so a driver can stream demos through it. ParseServe runs it together with
- *  Lane and Abilities. */
+ *  ParseServe runs it together with Lane and Abilities. */
 @UsesEntities
 @UsesStringTable("ModifierNames")
 public class Items {
-    private static final float TICK = 1f / 30f, UNTIL = Float.parseFloat(System.getProperty("dotaparse.until", "600")), FROM = -90f;  // -Ddotaparse.until=S: the horizon in seconds
-    /** -Ddotaparse.partial=1: a demo that ends before UNTIL is not a failure (for demos of any length). */
-    private static final boolean PARTIAL = Boolean.getBoolean("dotaparse.partial") || "1".equals(System.getProperty("dotaparse.partial"));
-    private static final int SLOTS = 17, NONE = 0xFFFFFF, TREE_WORDS = 2816 / 2;
+    private static final float UNTIL = GameClock.UNTIL, FROM = -90f;
+    private static final int SLOTS = 17, NONE = 0xFFFFFF;
     /** Thrown past UNTIL: no stack trace, the parse's normal end. */
     static final class Stop extends RuntimeException { Stop() { super(null, null, false, false); } }
 
@@ -422,44 +410,4 @@ public class Items {
         return n;
     }
 
-    static void one(String dem) throws Exception {
-        File tmp = new File(dem.substring(0, dem.length() - 4) + ".items.jsonl.tmp");
-        File fin = new File(dem.substring(0, dem.length() - 4) + ".items.jsonl");
-        Items p;
-        try (BufferedWriter w = new BufferedWriter(new FileWriter(tmp), 1 << 16); MappedFileSource s = new MappedFileSource(dem)) {
-            p = new Items(w);
-            try {
-                new SimpleRunner(s).runWith(p);
-            } catch (Throwable e) {  // the Stop, thrown directly or wrapped by clarity's event dispatch; a truncated demo's EOF is fine only past UNTIL
-                if (!p.stopped && !PARTIAL) throw e;
-            }
-            p.drain();
-        }
-        if (!p.stopped && !PARTIAL) throw new IOException("ended before " + UNTIL);
-        if (!tmp.renameTo(fin)) throw new IOException("rename");
-    }
-
-    public static void main(String[] args) throws Exception {
-        int threads = args.length > 0 ? Integer.parseInt(args[0]) : Runtime.getRuntime().availableProcessors();
-        BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
-        Thread[] ts = new Thread[threads];
-        for (int k = 0; k < threads; ++k) {
-            ts[k] = new Thread(() -> {
-                while (true) {
-                    String dem;
-                    try { synchronized (in) { dem = in.readLine(); } } catch (IOException e) { return; }
-                    if (dem == null) return;
-                    long t0 = System.nanoTime();
-                    try {
-                        one(dem);
-                        synchronized (System.out) { System.out.printf(Locale.ROOT, "ITEMS OK %s %.3f%n", dem, (System.nanoTime() - t0) / 1e9); System.out.flush(); }
-                    } catch (Throwable e) {
-                        synchronized (System.out) { System.out.println("ITEMS FAIL " + dem + " " + e); System.out.flush(); }
-                    }
-                }
-            });
-            ts[k].start();
-        }
-        for (Thread t : ts) t.join();
-    }
 }

@@ -14,8 +14,8 @@ import java.util.Locale;
 /** Runs Lane, Items and Abilities together in one pass over each demo, so every demo is read and decoded once.
  *
  *  Input: demo paths on stdin, one per line, parsed THREADS at a time.
- *    java -Ddotaparse.until=UNTIL_S ... dotaparse.replay.ParseServe THREADS UNTIL_S < paths
- *  -Ddotaparse.until must equal UNTIL_S, because Items and Abilities take their horizon from that property (main checks it).
+ *    java -Ddotaparse.until=UNTIL_S ... dotaparse.replay.ParseServe THREADS < paths
+ *  UNTIL is GameClock.UNTIL (-Ddotaparse.until, default 360 s), shared by the three parsers.
  *
  *  Output per DEMO.dem: the three files the parsers would write on their own, DEMO.jsonl (Lane), DEMO.items.jsonl (Items)
  *  and DEMO.abil.jsonl (Abilities). Each is written to a .tmp file and renamed into place only when the parse succeeds.
@@ -35,7 +35,7 @@ public class ParseServe {
     /** Parses one demo and returns its byte position when the pass ended, just past the packet holding the first tick past
      *  UNTIL (-1 if unknown). That prefix is all a later parse to the same UNTIL needs, so a caller may truncate the .dem
      *  there. */
-    static int one(String dem, float until) throws Exception {
+    static int one(String dem) throws Exception {
         int pos = -1;
         String stem = dem.substring(0, dem.length() - 4);
         File[] fin = {new File(stem + ".jsonl"), new File(stem + ".items.jsonl"), new File(stem + ".abil.jsonl")};
@@ -46,7 +46,7 @@ public class ParseServe {
              BufferedWriter wi = new BufferedWriter(new FileWriter(tmp[1]), 1 << 16);
              BufferedWriter wa = new BufferedWriter(new FileWriter(tmp[2]), 1 << 16);
              MappedFileSource s = new MappedFileSource(dem)) {
-            lane = new Lane(wl, until); items = new Items(wi); abil = new Abilities(wa);
+            lane = new Lane(wl); items = new Items(wi); abil = new Abilities(wa);
             try {
                 new SimpleRunner(s).runWith(lane, items, abil);
             } catch (Throwable e) {  // a Stop, thrown directly or wrapped by clarity's event dispatch; a truncated demo's EOF is fine only past until
@@ -55,7 +55,7 @@ public class ParseServe {
                     throw (Error) e;
                 }
             }
-            if (!(lane.done || items.stopped || abil.stopped || PARTIAL)) throw new IOException("ended before " + until);
+            if (!(lane.done || items.stopped || abil.stopped || PARTIAL)) throw new IOException("ended before " + GameClock.UNTIL);
             items.drain(); abil.drain();
             pos = s.getPosition();
         }
@@ -66,9 +66,6 @@ public class ParseServe {
 
     public static void main(String[] args) throws Exception {
         int threads = Integer.parseInt(args[0]);
-        float until = Float.parseFloat(args[1]);
-        if (Float.parseFloat(System.getProperty("dotaparse.until", "600")) != until)
-            throw new IllegalArgumentException("-Ddotaparse.until must be UNTIL_S (" + until + "): Items' and Abilities' horizon");
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
         Thread[] ts = new Thread[threads];
         for (int k = 0; k < threads; ++k) {
@@ -79,7 +76,7 @@ public class ParseServe {
                     if (dem == null) return;
                     long t0 = System.nanoTime();
                     try {
-                        int pos = one(dem, until);
+                        int pos = one(dem);
                         synchronized (System.out) { System.out.printf(Locale.ROOT, "PARSE OK %s %.3f %d%n", dem, (System.nanoTime() - t0) / 1e9, pos); System.out.flush(); }
                     } catch (Throwable e) {
                         String stem = dem.substring(0, dem.length() - 4);

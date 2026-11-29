@@ -12,11 +12,9 @@ import skadistats.clarity.processor.gameevents.OnCombatLogEntry;
 import skadistats.clarity.processor.reader.OnMessage;
 import skadistats.clarity.processor.reader.OnTickEnd;
 import skadistats.clarity.processor.runner.Context;
-import skadistats.clarity.processor.runner.SimpleRunner;
 import skadistats.clarity.processor.stringtables.StringTables;
 import skadistats.clarity.processor.stringtables.UsesStringTable;
 import skadistats.clarity.wire.dota.common.proto.DOTACombatLog.DOTA_COMBATLOG_TYPES;
-import skadistats.clarity.source.MappedFileSource;
 import skadistats.clarity.wire.dota.common.proto.DOTAUserMessages.CDOTAUserMsg_OverheadEvent;
 import skadistats.clarity.wire.dota.common.proto.DOTAUserMessages.CDOTAUserMsg_SpectatorPlayerUnitOrders;
 import skadistats.clarity.wire.dota.common.proto.DOTAUserMessages.CDOTAUserMsg_TE_DotaBloodImpact;
@@ -24,7 +22,6 @@ import skadistats.clarity.wire.dota.common.proto.DOTAUserMessages.CDOTAUserMsg_T
 import skadistats.clarity.wire.dota.common.proto.DOTAUserMessages.CDOTAUserMsg_TE_UnitAnimation;
 
 import java.io.BufferedWriter;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Locale;
@@ -35,7 +32,7 @@ import java.util.Locale;
  * pauses taken out, written with 3 decimals). Lines are written for -90 <= t <= UNTIL; the first tick past UNTIL ends the
  * parse, so a replay truncated after that point still parses completely.
  *
- *   java ... dotaparse.replay.Lane REPLAY.dem OUT.jsonl [UNTIL_S]      (default 600)
+ *   ParseServe runs it together with Items and Abilities; UNTIL is GameClock.UNTIL (-Ddotaparse.until, default 360).
  *
  * The bot scripting API asks the game directly for things a replay only shows indirectly; each line kind below notes what
  * stands in for such a query. Every line is an object {"k":KIND,"t":T,...}:
@@ -110,7 +107,6 @@ import java.util.Locale;
 @UsesEntities
 @UsesStringTable("EntityNames")
 public class Lane {
-    private static final float TICK = 1f / 30f;
     private final BufferedWriter out;
     private final float until;
     private final GameClock clock = new GameClock();
@@ -121,7 +117,7 @@ public class Lane {
     boolean done;
     private final java.util.Map<Integer, String> lastStats = new java.util.HashMap<>();
 
-    Lane(BufferedWriter out, float until) { this.out = out; this.until = until; }
+    Lane(BufferedWriter out) { this.out = out; this.until = GameClock.UNTIL; }
 
     /** Each class's field paths by name, looked up once per class, because by-name lookups otherwise dominate the parse
      *  time. The cache belongs to this Lane (one per demo, since each demo's classes are new objects). The last class's
@@ -623,22 +619,4 @@ public class Lane {
         }
     }
 
-    /** Runs the replay through lane; an end of file past until (a partial download) is not an error. */
-    static void run(MappedFileSource s, Lane lane) throws Exception {
-        try {
-            new SimpleRunner(s).runWith(lane);
-        } catch (Throwable e) {  // the Stop past until, thrown directly or wrapped by clarity's event dispatch; or a truncated demo's EOF past until
-            if (lane.done) return;
-            if (e instanceof Exception x) throw x;
-            throw (Error) e;
-        }
-    }
-
-    public static void main(String[] args) throws Exception {
-        float until = args.length > 2 ? Float.parseFloat(args[2]) : 600f;
-        try (BufferedWriter out = new BufferedWriter(new FileWriter(args[1]), 1 << 20);
-             MappedFileSource s = new MappedFileSource(args[0])) {
-            run(s, new Lane(out, until));
-        }
-    }
 }

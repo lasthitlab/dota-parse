@@ -11,17 +11,11 @@ import skadistats.clarity.processor.entities.OnEntityUpdated;
 import skadistats.clarity.processor.entities.UsesEntities;
 import skadistats.clarity.processor.reader.OnTickEnd;
 import skadistats.clarity.processor.runner.Context;
-import skadistats.clarity.processor.runner.SimpleRunner;
 import skadistats.clarity.processor.stringtables.StringTables;
 import skadistats.clarity.processor.stringtables.UsesStringTable;
-import skadistats.clarity.source.MappedFileSource;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -30,7 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /** A sidecar to Lane's file with every hero's abilities: DEMO.abil.jsonl, on Lane's clock (GameClock, t with 3 decimals),
- *  one JSON line per change, for -90 <= t <= UNTIL (-Ddotaparse.until, default 600 s); the parse stops at the first tick
+ *  one JSON line per change, for -90 <= t <= UNTIL (GameClock.UNTIL: -Ddotaparse.until, default 360 s); the parse stops at the first tick
  *  past UNTIL. The slots are read every tick, because an ability phase can be cancelled within a few ticks. The fields
  *  cover what the bot scripting API shows of a visible enemy's ability (IsInAbilityPhase, level, mana cost,
  *  IsFullyCastable from cooldown and mana) and more. Line kinds:
@@ -46,12 +40,10 @@ import java.util.Map;
  *          ph, cr counts down between lines).
  *    gone  a slot emptied: {"k":"gone","t","e","s"}
  *
- *  java ... dotaparse.replay.Abilities [THREADS] < paths: demo paths on stdin, one per line (DEMO.dem is written to
- *  DEMO.abil.jsonl through a .tmp file); stdout "ABIL OK path seconds" or "ABIL FAIL path why" per demo, flushed.
  *  ParseServe runs it together with Lane and Items. */
 @UsesEntities
 public class Abilities {
-    private static final float TICK = 1f / 30f, UNTIL = Float.parseFloat(System.getProperty("dotaparse.until", "600")), FROM = -90f;
+    private static final float UNTIL = GameClock.UNTIL, FROM = -90f;
     private static final int SLOTS = 35, NONE = 0xFFFFFF;
     static final class Stop extends RuntimeException { Stop() { super(null, null, false, false); } }
 
@@ -238,46 +230,4 @@ public class Abilities {
         }
     }
 
-    static void one(String dem) throws Exception {
-        File tmp = new File(dem.substring(0, dem.length() - 4) + ".abil.jsonl.tmp");
-        File fin = new File(dem.substring(0, dem.length() - 4) + ".abil.jsonl");
-        Abilities p;
-        try (BufferedWriter w = new BufferedWriter(new FileWriter(tmp), 1 << 16); MappedFileSource s = new MappedFileSource(dem)) {
-            p = new Abilities(w);
-            try {
-                new SimpleRunner(s).runWith(p);
-            } catch (Throwable e) {  // the Stop, thrown directly or wrapped by clarity's event dispatch; a truncated demo's EOF is fine only past UNTIL
-                if (!p.stopped) throw e;
-            }
-            p.drain();
-        }
-        if (!p.stopped) throw new IOException("ended before " + UNTIL);
-        if (!tmp.exists()) throw new IOException("rename: " + tmp + " gone (" + (tmp.getParentFile().exists() ? "dir there" : "dir gone") + ")");
-        java.nio.file.Files.move(tmp.toPath(), fin.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);  // throws its reason
-    }
-
-    public static void main(String[] args) throws Exception {
-        int threads = args.length > 0 ? Integer.parseInt(args[0]) : Runtime.getRuntime().availableProcessors();
-        BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
-        Thread[] ts = new Thread[threads];
-        for (int k = 0; k < threads; ++k) {
-            ts[k] = new Thread(() -> {
-                while (true) {
-                    String dem;
-                    try { synchronized (in) { dem = in.readLine(); } } catch (IOException e) { return; }
-                    if (dem == null) return;
-                    long t0 = System.nanoTime();
-                    try {
-                        one(dem);
-                        synchronized (System.out) { System.out.printf(Locale.ROOT, "ABIL OK %s %.3f%n", dem, (System.nanoTime() - t0) / 1e9); System.out.flush(); }
-                    } catch (Throwable e) {
-                        new File(dem.substring(0, dem.length() - 4) + ".abil.jsonl.tmp").delete();
-                        synchronized (System.out) { System.out.println("ABIL FAIL " + dem + " " + String.valueOf(e).replace('\n', ' ')); System.out.flush(); }
-                    }
-                }
-            });
-            ts[k].start();
-        }
-        for (Thread t : ts) t.join();
-    }
 }

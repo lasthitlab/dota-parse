@@ -72,7 +72,7 @@ class Parser:
         fow = fow or maps.fow_file(build)
         u = str(until)
         cmd = [java, "--enable-native-access=ALL-UNNAMED", "-XX:+UseParallelGC", f"-Xmx{xmx}", f"-Ddotaparse.until={u}",
-               f"-Ddotaparse.fow={fow}", "-cp", CP, "dotaparse.replay.ParseServe", str(threads), u]
+               f"-Ddotaparse.fow={fow}", "-cp", CP, "dotaparse.replay.ParseServe", str(threads)]
         self.wait: dict[str, queue.Queue] = {}
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.wlock = threading.Lock()

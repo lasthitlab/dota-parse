@@ -407,7 +407,7 @@ A slot of a hero's `m_vecAbilities` changed.
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -Xmx4g -Ddotaparse.until=UNTIL_S -Ddotaparse.fow=FOW_FILE \
-     -cp 'parser/target/classes:parser/target/deps/*' dotaparse.replay.ParseServe THREADS UNTIL_S < paths
+     -cp 'parser/target/classes:parser/target/deps/*' dotaparse.replay.ParseServe THREADS < paths
 ```
 
 - **Input.** Replay paths on stdin, one per line, parsed `THREADS` at a time. Each path must end in `.dem`; its stem
@@ -430,16 +430,6 @@ java --enable-native-access=ALL-UNNAMED -Xmx4g -Ddotaparse.until=UNTIL_S -Ddotap
 
 | property | default | meaning |
 |---|---|---|
-| `-Ddotaparse.until=S` | 600 | The horizon of the items and abilities parsers. Under `ParseServe` it must equal the `UNTIL_S` argument (the lane parser takes its horizon from the argument), or `ParseServe` refuses to start. |
+| `-Ddotaparse.until=S` | 360 | The horizon `UNTIL` (s from the horn) of all three parsers (`GameClock.UNTIL`) |
 | `-Ddotaparse.partial=1` | off | A replay that ends before `UNTIL` is not a failure (`1` or `true`) |
 | `-Ddotaparse.fow=FILE` | none | The packed fog map file (FOW3, with the rune spawners), gzip-compressed when its name ends `.gz` ([inputs.md](inputs.md)). Required. |
-
-### Standalone parsers
-
-Each parser also runs on its own:
-
-- `java ... dotaparse.replay.Lane REPLAY.dem OUT.jsonl [UNTIL_S]` (default 600).
-- `java ... dotaparse.replay.Items [THREADS] < paths` prints `ITEMS OK path seconds` or `ITEMS FAIL path why` per replay.
-- `java ... dotaparse.replay.Abilities [THREADS] < paths` prints `ABIL OK path seconds` or `ABIL FAIL path why`.
-
-The items and abilities parsers write `DEMO.items.jsonl` and `DEMO.abil.jsonl` through a `.tmp` file.
