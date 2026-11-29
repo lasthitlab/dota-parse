@@ -113,7 +113,7 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers
     if w_count == 1 or len(tasks) <= 1:
         res_list = [_check_and_build_one(t) for t in tasks]
     else:
-        with ProcessPoolExecutor(max_workers=min(w_count, len(tasks)), max_tasks_per_child=4) as pool:
+        with ProcessPoolExecutor(max_workers=min(w_count, len(tasks)), max_tasks_per_child=2) as pool:
             res_list = list(pool.map(_check_and_build_one, tasks))
 
     fail: dict[str, list[str]] = {}
@@ -133,7 +133,7 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers
         if w_count == 1 or len(bld_tasks) <= 1:
             bld_res = [_build_one(t) for t in bld_tasks]
         else:
-            with ProcessPoolExecutor(max_workers=min(w_count, len(bld_tasks)), max_tasks_per_child=4) as pool:
+            with ProcessPoolExecutor(max_workers=min(w_count, len(bld_tasks)), max_tasks_per_child=2) as pool:
                 bld_res = list(pool.map(_build_one, bld_tasks))
         bld_res.sort(key=lambda x: x[0])
         outs, chunks = [], []

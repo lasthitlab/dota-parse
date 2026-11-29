@@ -885,6 +885,8 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
     finally:
         if was_gc:
             gc.enable()
+        gc.collect()
+        pa.default_memory_pool().release_unused()
 
 
 def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids,
