@@ -103,8 +103,10 @@ try:  # orjson parses the sidecar lines much faster than the stdlib and gives th
 except ImportError:  # pragma: no cover
     from json import loads as _loads
 
-from dotabc.consts import BEH, NSPOT, RUNE_ENT, hero_key
-from dotabc.inputs import beh_bits
+from dotatables.vocab import BEH, beh_bits, hero_key
+
+NSPOT = 2
+RUNE_ENT = -20
 
 from dotaparse import clean_labels, hero_mods, item_obs, maps, obs, rune_obs, stepdata, vocab
 from dotaparse.lane import load

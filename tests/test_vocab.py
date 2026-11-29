@@ -1,12 +1,12 @@
-"""dotaparse.vocab reads dotabc's vocabularies and per-build tables."""
-from dotabc import consts as bc
+"""dotaparse.vocab re-exports dotatables' vocabularies and per-build tables."""
+from dotatables import vocab as dt
 
 from dotaparse import vocab
 
 
-def test_vocab_is_dotabc():
-    assert vocab.ABILITIES == bc.ABILITIES
-    for kvs in ("A", "B"):  # every vocabulary ability has the KV set's cast points
+def test_vocab_is_dotatables():
+    assert vocab.ABILITIES == dt.ABILITIES
+    for kvs in ("A", "B"):
         assert set(vocab.ABILITIES) <= set(vocab.cast_points(kvs))
         g = vocab.game(kvs)
         assert g["towers"]["1"]["dmg"] < g["tower_t2_min_dmg"] < g["towers"]["2"]["dmg"]
@@ -23,6 +23,6 @@ def test_kv_set_and_attack_tables():
         raise AssertionError(b)
     for kvs in ("A", "B"):
         ua = vocab.unit_attack(kvs)
-        assert set(ua["hero"]) == bc.HEROES and set(ua["creep"]) == {"m", "r", "s"}
+        assert set(ua["hero"]) == dt.HEROES and set(ua["creep"]) == {"m", "r", "s"}
         assert ua["creep"] == {"m": {"point": 0.467, "proj": 0.0}, "r": {"point": 0.5, "proj": 900.0}, "s": {"point": 0.7, "proj": 1100.0}}
         assert ua["hero"]["nevermore"] == {"point": 0.5, "proj": 1200.0} and ua["hero"]["axe"]["proj"] == 0.0

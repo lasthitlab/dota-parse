@@ -44,7 +44,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from dotabc.consts import ATTACK_ACTS, hero_key as _hero_key
+from dotatables.vocab import ATTACK_ACTS, hero_key as _hero_key
 from dotaparse.lane import MID_CENTRE, ORDER, Frame, Vision, load, mid_towers
 from dotaparse import vocab
 from dotaparse.stepdata import KIND, STEP, VIEW, i16

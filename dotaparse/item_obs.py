@@ -23,7 +23,7 @@ import bisect
 from collections import defaultdict
 from pathlib import Path
 
-from dotabc.consts import EFFECTS
+from dotatables.vocab import EFFECTS
 
 from dotaparse.stepdata import STEP
 

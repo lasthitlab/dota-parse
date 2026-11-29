@@ -36,7 +36,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from dotabc.consts import ATTACK_ACTS
+from dotatables.vocab import ATTACK_ACTS
 
 from dotaparse import vocab
 

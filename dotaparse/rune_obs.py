@@ -40,7 +40,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from dotabc.consts import NSPOT
+NSPOT = 2
 
 # the rune types (index = rty): doubledamage, haste, illusion, invisibility, regeneration, bounty, arcane, water, wisdom, shield
 # the spots (RUNE_POWERUP_1, _2, then the bounty spawners for a rune's association) come from the game's map:

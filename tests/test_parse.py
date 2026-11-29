@@ -1,13 +1,7 @@
-"""The parser driver's header and lane-file checks, and the fog-table packer, on synthetic files."""
-import importlib.util
+"""The parser driver's header and lane-file checks, and builder rules, on synthetic files."""
 import json
-from pathlib import Path
-
-import numpy as np
 
 from dotaparse.parse import dem_build, lane_ok
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def _varint(n: int) -> bytes:
@@ -38,31 +32,6 @@ def test_lane_ok(tmp_path):
     assert lane_ok(p) == (True, True)
     p.write_text(hero[: hero.index("\n") + 1] + f(1) + f(0.5))
     assert lane_ok(p) == (False, False)
-
-
-def test_fow_pack(tmp_path):
-    spec = importlib.util.spec_from_file_location("fow_pack", ROOT / "scripts/fow_pack.py")
-    fp = importlib.util.module_from_spec(spec); spec.loader.exec_module(fp)
-    rng = np.random.default_rng(0)
-    blk = rng.integers(0, 256, 296 * 296, dtype=np.uint8)
-    blk.tofile(tmp_path / "blocker_grid.bin")
-    (tmp_path / "tree_bit_to_cell.json").write_text(json.dumps([{"bit": 0, "gx": 3, "gy": 4}, {"bit": 1, "gx": 5, "gy": 6}]))
-    runes = {"power": [[-1.5, 2.0, 3.0], [4.0, 5.0, 6.25]], "bounty": [[7.0, 8.0, 9.0], [10.0, 11.0, 12.0]]}
-    (tmp_path / "runes.json").write_text(json.dumps(runes))
-    out = tmp_path / "fow.bin"
-    fp.main(tmp_path, out)
-    b = out.read_bytes()
-    assert b[:4] == b"FOW3"
-    n, nt = np.frombuffer(b[4:12], "<i4")
-    assert (n, nt) == (296, 2)
-    assert np.array_equal(np.frombuffer(b[12:12 + n * n], np.uint8), blk)
-    o = 12 + n * n + 12 * nt
-    trees = np.frombuffer(b[12 + n * n:o], "<i4").reshape(-1, 3)
-    assert trees.tolist() == [[0, 3, 4], [1, 5, 6]]
-    assert int(np.frombuffer(b[o:o + 4], "<i4")[0]) == 4
-    from dotaparse import maps
-    power, bounty = maps._spots(str(out))
-    assert [list(s) for s in power + bounty] == runes["power"] + runes["bounty"]
 
 
 def test_step_rows_sources_and_fates():

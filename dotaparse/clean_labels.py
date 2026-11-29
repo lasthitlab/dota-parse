@@ -38,7 +38,7 @@ import bisect
 from collections import Counter
 from typing import Callable
 
-from dotabc.consts import ATTACK_ACTS
+from dotatables.vocab import ATTACK_ACTS
 
 from dotaparse.stepdata import STEP
 

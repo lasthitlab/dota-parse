@@ -35,7 +35,7 @@ from pathlib import Path
 
 from dotaparse import mid as mid_mod
 from dotaparse import vocab
-from dotabc.consts import hero_key
+from dotatables.vocab import hero_key
 
 
 

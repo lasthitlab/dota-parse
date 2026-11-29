@@ -1,10 +1,10 @@
-"""Build and convert one pack: a parse tar + its manifest -> OUT/NAME.built.tar, OUT/NAME.shards.tar, OUT/NAME.json.
+"""Build one pack of parsed games into Parquet tables: a parse tar + manifest -> OUT/NAME.built.tar, OUT/NAME.json.
 
     python scripts/build_pack.py PARSE_TAR MANIFEST OUT [--games IDS_FILE] [--name NAME] [--prefix P]
 
 PARSE_TAR holds the games' raw parse files zstd-compressed (ID.jsonl.zst, ID.items.jsonl.zst, ID.abil.jsonl.zst);
 MANIFEST is JSON with "games": [{"id", "build", ...}]. --games keeps only the listed game ids. The work directory
-OUT/wNAME (raw/, out/cK built chunks, shards/cK shards) is kept for inspection; it must not exist yet.
+OUT/wNAME (raw/, out/cK built chunks) is kept for inspection; it must not exist yet.
 """
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ import tarfile
 from pathlib import Path
 
 from dotaparse.pipeline import SIDE, build_pack
-from dotaparse.util import print0
 
 
 def unpack(src: Path, raw: Path, ids: set[str]) -> int:
@@ -44,7 +43,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("parse_tar", type=Path); ap.add_argument("manifest", type=Path); ap.add_argument("out", type=Path)
     ap.add_argument("--games", type=Path); ap.add_argument("--name")
-    ap.add_argument("--prefix", help="the shards' directory prefix (default NAME)")
+    ap.add_argument("--prefix", help="the pack name prefix (default NAME)")
     a = ap.parse_args()
     name = a.name or a.parse_tar.name.split(".")[0]
     man = json.loads(a.manifest.read_text())
@@ -57,9 +56,8 @@ def main() -> None:
     nf = unpack(a.parse_tar, w / "raw", {str(g["id"]) for g in recs})
     built = build_pack(w, a.prefix or name, recs)
     subprocess.run(["tar", "-C", str(w / "out"), "-cf", str(a.out / f"{name}.built.tar"), "."], check=True)
-    subprocess.run(["tar", "-C", str(w / "shards"), "-cf", str(a.out / f"{name}.shards.tar"), "."], check=True)
     (a.out / f"{name}.json").write_text(json.dumps(built))
-    print0(f"{name}: {len(recs)} games ({nf} raw files), {len(built['fail'])} failed checks -> {a.out}")
+    print(f"{name}: {len(recs)} games ({nf} raw files), {len(built['fail'])} failed checks -> {a.out}", flush=True)
 
 
 if __name__ == "__main__":
