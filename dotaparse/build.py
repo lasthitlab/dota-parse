@@ -857,8 +857,9 @@ def cols(rows: list[tuple], n: int) -> list:
 
 
 def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int] = frozenset(),
-          recs: list[dict] | None = None, quiet: bool = False, precheck=None) -> dict:
-    """Build the tables of the module docstring (including attacks.parquet) into out/train and out/test.
+          recs: list[dict] | None = None, quiet: bool = False, precheck=None,
+          fmt: str = "parquet", rel_prefix: str = "") -> dict:
+    """Build the tables of the module docstring (including attacks.parquet).
 
     Args:
         out: the output directory.
@@ -868,6 +869,8 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
         recs: optional game records list (reads from dirs[0] without a manifest file).
         quiet: suppress stdout summary prints (still returned in result["out"]).
         precheck: optional callable(d, g) -> (ok, parsed) for single-pass datacheck + build.
+        fmt: "parquet" (writes out/train and out/test Parquets) or "track" (writes Track Store directly to out).
+        rel_prefix: relative prefix recorded in Track Store dirs.txt (e.g. "r742/0042/c0").
     """
     import gc
     import pyarrow as pa
@@ -877,13 +880,15 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
     was_gc = gc.isenabled()
     gc.disable()  # a pack's ~1M parsed JSON objects make the cyclic GC rescan the growing heap; the build creates no cycles
     try:
-        return _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids, precheck=precheck)
+        return _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids,
+                           precheck=precheck, fmt=fmt, rel_prefix=rel_prefix)
     finally:
         if was_gc:
             gc.enable()
 
 
-def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids, precheck=None) -> dict:
+def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids,
+                precheck=None, fmt: str = "parquet", rel_prefix: str = "") -> dict:
     us_, ss, gs = stepdata.schemas()
     us_ = pa.schema(list(us_) + [pa.field("act", pa.int16()), pa.field("lage", pa.uint8()), pa.field("inc", pa.uint8()),
                                  pa.field("sp", pa.uint8()), pa.field("sx", pa.int16()), pa.field("sy", pa.int16())]
@@ -1121,37 +1126,67 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
     total_eps = 0
     total_att = 0
     atts_sch = pa.schema([("ep", pa.int32()), ("s0", pa.int16()), ("s1", pa.int16()), ("att", pa.int32()), ("tgt", pa.int32()), ("how", pa.int8())])
-    for s, a in acc.items():
-        o = out / s
-        o.mkdir(parents=True, exist_ok=True)
-        pq.write_table(whole_units(a, ucols, us_, rune_row), o / "units.parquet", compression="zstd")
+    isch = pa.schema([("ep", pa.int32()), ("kind", pa.int8()), ("a", pa.int16()), ("s0", pa.int16()), ("s1", pa.int16()), ("item", pa.int16()), ("charges", pa.uint16()), ("cd10", pa.int16())])
+    lsch = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("slot", pa.int8()), ("item", pa.int16())])
+    ksch = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int32())] + [(c, pa.int8()) for c in ("own", "who", "deny", "rclick")])
+    isch_ = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int16()), ("mod", pa.int16()), ("ix", pa.int32()),
+                       ("age", pa.int16()), ("rem", pa.int16()), ("st", pa.int16())])
+    track_sides: list[tuple[str, dict, dict]] = []
+    for s in sorted(acc.keys()):
+        a = acc[s]
+        u_tbl = whole_units(a, ucols, us_, rune_row)
         G = np.concatenate(a["G"]) if a["G"] else np.zeros((0, len(gsch_dyn)), np.int64)
-        pq.write_table(pa.table({f.name: pa.array(G[:, j], f.type) for j, f in enumerate(gsch_dyn)}, schema=gsch_dyn), o / "ground.parquet", compression="zstd")
-        pq.write_table(pa.table({c: col for c, col in zip(ABIL_COLS, cols(a["A"], len(ABIL_COLS)))}, schema=asch), o / "abil.parquet", compression="zstd")
-        isch = pa.schema([("ep", pa.int32()), ("kind", pa.int8()), ("a", pa.int16()), ("s0", pa.int16()), ("s1", pa.int16()), ("item", pa.int16()), ("charges", pa.uint16()), ("cd10", pa.int16())])
-        pq.write_table(pa.table({f.name: col for f, col in zip(isch, cols(a["IR"], len(isch)))}, schema=isch), o / "items.parquet", compression="zstd")
-        lsch = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("slot", pa.int8()), ("item", pa.int16())])
-        pq.write_table(pa.table({f.name: col for f, col in zip(lsch, cols(a["IL"], len(lsch)))}, schema=lsch), o / "item_labels.parquet", compression="zstd")
-        ksch = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int32())] + [(c, pa.int8()) for c in ("own", "who", "deny", "rclick")])
-        pq.write_table(pa.table({f.name: col for f, col in zip(ksch, cols(a["K"], len(ksch)))}, schema=ksch), o / "kills.parquet", compression="zstd")
-        pq.write_table(pa.table({c: col for c, col in zip(vcols, cols(a["VC"], len(vcols)))}, schema=vsch), o / "vecs.parquet", compression="zstd")
-        # attacks.parquet sorted by (ep, s0), identical to attacks.merge
+        g_tbl = pa.table({f.name: pa.array(G[:, j], f.type) for j, f in enumerate(gsch_dyn)}, schema=gsch_dyn)
+        a_tbl = pa.table({c: col for c, col in zip(ABIL_COLS, cols(a["A"], len(ABIL_COLS)))}, schema=asch)
+        items_t = pa.table({f.name: col for f, col in zip(isch, cols(a["IR"], len(isch)))}, schema=isch)
+        item_labels_t = pa.table({f.name: col for f, col in zip(lsch, cols(a["IL"], len(lsch)))}, schema=lsch)
+        kills_t = pa.table({f.name: col for f, col in zip(ksch, cols(a["K"], len(ksch)))}, schema=ksch)
+        vecs_t = pa.table({c: col for c, col in zip(vcols, cols(a["VC"], len(vcols)))}, schema=vsch)
         att_t = pa.table({f.name: pa.array(col, f.type) for f, col in zip(atts_sch, cols(a["ATT"], len(atts_sch)))}, schema=atts_sch)
         if att_t.num_rows:
             att_t = att_t.take(np.lexsort((att_t["s0"].to_numpy(), att_t["ep"].to_numpy())))
-        pq.write_table(att_t, o / "attacks.parquet", compression="zstd")
+        clicks_t = pa.table({f.name: col for f, col in zip(ksch_, cols(a["CK"], len(ksch_)))}, schema=ksch_)
+        orders_t = pa.table({f.name: col for f, col in zip(osch, cols(a["OD"], len(osch)))}, schema=osch)
+        swings_t = pa.table({f.name: col for f, col in zip(swsch, cols(a["SW"], len(swsch)))}, schema=swsch)
+        mods_inst_t = pa.table({f.name: col for f, col in zip(isch_, cols(a["MI"], len(isch_)))}, schema=isch_)
         total_eps += len(a["E"])
         total_att += att_t.num_rows
-        pq.write_table(pa.table({f.name: col for f, col in zip(ksch_, cols(a["CK"], len(ksch_)))}, schema=ksch_), o / "clicks.parquet", compression="zstd")
-        pq.write_table(pa.table({f.name: col for f, col in zip(osch, cols(a["OD"], len(osch)))}, schema=osch), o / "orders.parquet", compression="zstd")
-        pq.write_table(pa.table({f.name: col for f, col in zip(swsch, cols(a["SW"], len(swsch)))}, schema=swsch), o / "swings.parquet", compression="zstd")
-        isch_ = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("ent", pa.int16()), ("mod", pa.int16()), ("ix", pa.int32()),
-                           ("age", pa.int16()), ("rem", pa.int16()), ("st", pa.int16())])
-        pq.write_table(pa.table({f.name: col for f, col in zip(isch_, cols(a["MI"], len(isch_)))}, schema=isch_), o / "mods_inst.parquet", compression="zstd")
-        (o / "episodes.json").write_text(json.dumps(a["E"]))
-        (o / "flags").write_text(f"dotaparse.build: lossless whole games true 0-{UNTIL:.0f} s from the horn, both mid sides, orders + swings + mods_inst + attacks\n")
-        (o / "skipped_games.json").write_text(json.dumps(skipped) + "\n")
-        vocab.write(o)
+        if fmt == "track":
+            from dotaparse import track as track_mod
+            mi_np = {c: mods_inst_t.column(c).to_numpy() for c in mods_inst_t.column_names}
+            obs_d = {
+                "episodes": a["E"],
+                "units": {c: u_tbl.column(c).to_numpy() for c in u_tbl.column_names},
+                "ground": {c: g_tbl.column(c).to_numpy() for c in g_tbl.column_names},
+                "abil": {c: a_tbl.column(c).to_numpy() for c in a_tbl.column_names},
+                "mods": track_mod.mods_from_inst(mi_np),
+            }
+            ev_pqs = {
+                "items": items_t, "item_labels": item_labels_t, "kills": kills_t, "vecs": vecs_t,
+                "attacks": att_t, "clicks": clicks_t, "orders": orders_t, "swings": swings_t,
+                "mods_inst": mods_inst_t,
+            }
+            rel_d = f"{rel_prefix}/{s}" if rel_prefix else s
+            track_sides.append((rel_d, obs_d, ev_pqs))
+        else:
+            o = out / s
+            o.mkdir(parents=True, exist_ok=True)
+            pq.write_table(u_tbl, o / "units.parquet", compression="zstd")
+            pq.write_table(g_tbl, o / "ground.parquet", compression="zstd")
+            pq.write_table(a_tbl, o / "abil.parquet", compression="zstd")
+            pq.write_table(items_t, o / "items.parquet", compression="zstd")
+            pq.write_table(item_labels_t, o / "item_labels.parquet", compression="zstd")
+            pq.write_table(kills_t, o / "kills.parquet", compression="zstd")
+            pq.write_table(vecs_t, o / "vecs.parquet", compression="zstd")
+            pq.write_table(att_t, o / "attacks.parquet", compression="zstd")
+            pq.write_table(clicks_t, o / "clicks.parquet", compression="zstd")
+            pq.write_table(orders_t, o / "orders.parquet", compression="zstd")
+            pq.write_table(swings_t, o / "swings.parquet", compression="zstd")
+            pq.write_table(mods_inst_t, o / "mods_inst.parquet", compression="zstd")
+            (o / "episodes.json").write_text(json.dumps(a["E"]))
+            (o / "flags").write_text(f"dotaparse.build: lossless whole games true 0-{UNTIL:.0f} s from the horn, both mid sides, orders + swings + mods_inst + attacks\n")
+            (o / "skipped_games.json").write_text(json.dumps(skipped) + "\n")
+            vocab.write(o)
         line = (f"{s}: {len(a['E'])} episodes ({a['skipped']} empty episodes skipped), {sum(e['steps'] for e in a['E'])} steps, "
                 f"{a['nU'] + sum(len(f) for f in a['FOG']) + sum(r[2].size // 3 for r in a['RUNE'])} unit rows, {len(a['OD'])} raw orders, "
                 f"{len(a['SW'])} swings, {len(a['A'])} ability rows, {len(a['MI'])} modifier instances, {len(a['IR'])} item spans, "
@@ -1161,6 +1196,9 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         out_lines.append(line)
         if not quiet:
             print(line)
+    if fmt == "track":
+        from dotaparse import track as track_mod
+        track_mod.write_store(out, track_sides)
     return {"out": out_lines, "G": total_eps, "attacks_rows": total_att, "attacks_stats": dict(att_stats)}
 
 

@@ -39,12 +39,12 @@ def _check_one(args: tuple[Path, dict, float]) -> tuple[str, list[str]]:
     return str(g["id"]), r["fail"]
 
 
-def _build_one(args: tuple[int, Path, Path, list[dict], str]) -> tuple[int, list[str], dict]:
-    k, out_k, raw, ch, until = args
+def _build_one(args: tuple[int, Path, Path, list[dict], str, str, str]) -> tuple[int, list[str], dict]:
+    k, out_k, raw, ch, until, fmt, rel_prefix = args
     t0 = time.time()
     os.environ["DOTAPARSE_UNTIL"] = until
     build_mod.UNTIL = float(until)
-    res = build_mod.build(out_k, [raw], None, recs=ch, quiet=True)
+    res = build_mod.build(out_k, [raw], None, recs=ch, quiet=True, fmt=fmt, rel_prefix=rel_prefix)
     if res["G"] == 0:
         return k, res["out"], {"c": k, "empty": True}
     if not res["attacks_rows"]:
@@ -58,8 +58,8 @@ def _build_one(args: tuple[int, Path, Path, list[dict], str]) -> tuple[int, list
     }
 
 
-def _check_and_build_one(args: tuple[int, Path, Path, list[dict], str]) -> tuple[int, dict[str, list[str]], list[str], dict]:
-    k, out_k, raw, ch, until = args
+def _check_and_build_one(args: tuple[int, Path, Path, list[dict], str, str, str]) -> tuple[int, dict[str, list[str]], list[str], dict]:
+    k, out_k, raw, ch, until, fmt, rel_prefix = args
     t0 = time.time()
     until_f = float(until)
     os.environ["DOTAPARSE_UNTIL"] = until
@@ -73,7 +73,7 @@ def _check_and_build_one(args: tuple[int, Path, Path, list[dict], str]) -> tuple
             return False, None
         return True, parsed
 
-    res = build_mod.build(out_k, [raw], None, recs=ch, quiet=True, precheck=_precheck)
+    res = build_mod.build(out_k, [raw], None, recs=ch, quiet=True, precheck=_precheck, fmt=fmt, rel_prefix=rel_prefix)
     if res["G"] == 0:
         return k, fail, res["out"], {"c": k, "empty": True}
     if not res["attacks_rows"]:
@@ -94,8 +94,8 @@ def _default_workers() -> int:
     return max(1, os.cpu_count() or 1)
 
 
-def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers: int | None = None) -> dict:
-    """A pack's games (raw parse files in d/raw) -> d/out/cK built Parquet chunks (including attacks.parquet)."""
+def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers: int | None = None, fmt: str = "parquet") -> dict:
+    """A pack's games (raw parse files in d/raw) -> d/out/cK (parquet) or d/shards/cK (track) chunks."""
     import shutil
     d = d.resolve()
     raw = d / "raw"
@@ -105,10 +105,11 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers
         raise RuntimeError(f"{d.name}: datacheck pack-level {pack_chk}")
 
     w_count = _default_workers() if workers is None else max(1, int(workers))
+    sub_dir = "shards" if fmt == "track" else "out"
 
     # Single-pass datacheck + build per chunk (reads and parses each JSONL file once).
     k_ = max(1, -(-len(recs) // recipe.chunk))
-    tasks = [(k, d / "out" / f"c{k}", raw, recs[k::k_], recipe.until) for k in range(k_)]
+    tasks = [(k, d / sub_dir / f"c{k}", raw, recs[k::k_], recipe.until, fmt, f"{rel}/c{k}" if rel else f"c{k}") for k in range(k_)]
     if w_count == 1 or len(tasks) <= 1:
         res_list = [_check_and_build_one(t) for t in tasks]
     else:
@@ -126,9 +127,9 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers
     if fail and k_ > 1:
         games = [x for x in recs if str(x["id"]) not in fail]
         k_new = max(1, -(-len(games) // recipe.chunk))
-        if (d / "out").exists():
-            shutil.rmtree(d / "out")
-        bld_tasks = [(k, d / "out" / f"c{k}", raw, games[k::k_new], recipe.until) for k in range(k_new)]
+        if (d / sub_dir).exists():
+            shutil.rmtree(d / sub_dir)
+        bld_tasks = [(k, d / sub_dir / f"c{k}", raw, games[k::k_new], recipe.until, fmt, f"{rel}/c{k}" if rel else f"c{k}") for k in range(k_new)]
         if w_count == 1 or len(bld_tasks) <= 1:
             bld_res = [_build_one(t) for t in bld_tasks]
         else:
