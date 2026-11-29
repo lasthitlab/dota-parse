@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dotaparse.stepdata import NGROUND, read
+from dotaparse.stepdata import read
 from dotabc.consts import MAXU_STORED, NDIR, RADII
 NO_ENT = -32768  # Sparse.last_ent of an empty slot
 THEM_R = 1600  # their hero gets a slot only within this 2D distance of ours: a bot sees it through
@@ -71,8 +71,8 @@ class Sparse:
     """A dataset's units, steps and ground tables sorted by (ep, step) and indexed by episode.
 
     Attributes set here: E the episode records, T the longest episode's steps, U the units' columns sorted (ustart /
-    uend [E] each episode's row range), S / S_key the steps' columns and their (ep, step) lookup index, gkey / gm the
-    ground rows' index and ground ring [rows, NGROUND] float32, os [E] each episode's order_dt in steps. convert.light_batch also sets last_ent and last_hist.
+    uend [E] each episode's row range), S / S_key the steps' columns and their (ep, step) lookup index.
+    convert.light_batch also sets last_ent and last_hist.
 
     Args:
         D: the tables (stepdata.read's dict), or a built directory to read.
@@ -85,16 +85,9 @@ class Sparse:
         self.E = D["episodes"]
         self.T = max(e["steps"] for e in self.E)
         U = {c: np.asarray(v) for c, v in D["units"].items()}
-        # the range input is the total, as the bot's GetAttackRange reports it: rng (the replay's base m_iAttackRange)
-        # + rngb (the bonus)
-        U["rng"] = U["rng"].astype(np.int32) + U["rngb"]
         o = np.lexsort((U["step"], U["ep"]))  # stable: a step's rows keep the file's order
         self.U = {c: v[o] for c, v in U.items()}
         n = len(self.E)
         self.ustart = np.searchsorted(self.U["ep"], np.arange(n)); self.uend = np.searchsorted(self.U["ep"], np.arange(n), "right")
         S = {c: np.asarray(v) for c, v in D["steps"].items()}
         self.S_key = index(S["ep"].astype(np.int64) * 65536 + S["step"]); self.S = S
-        Gr = D.get("ground")
-        self.gkey = index(np.asarray(Gr["ep"], np.int64) * 65536 + np.asarray(Gr["step"]) if Gr else np.zeros(0, np.int64))
-        self.gm = np.column_stack([np.asarray(Gr[f"g{i}"], np.float32) for i in range(NGROUND)]) if Gr else np.zeros((0, NGROUND), np.float32)
-        self.os = np.array([int(round(e["order_dt"] / 0.1)) for e in self.E])

@@ -130,7 +130,6 @@ RK = {"amove_attack": 64,    # an attack inserted at the swing an attack-move cl
       "attack_rune": 70}     # an attack click on a live rune entity (kept as clicked: its target has no unit row)
 TREE_TEMP = 2475  # a tree cast target at or above this is a temporary tree: its entity index + TREE_TEMP
 PLANT = (0.1, 1.5)  # s before a cast on a temporary tree: the hero's latest cast-at-position click in it planted it
-CLICK_COLS = ("ep", "step", "t", "tc", "seq", "ty", "ab", "tgt", "wpx", "wpy", "q", "nu", "fate")
 
 
 def _tc(t_click: float, start: float, dt: float) -> int:
@@ -491,15 +490,6 @@ class Abil:
                   (AB_ID.get(r["n"], 0), r["l"], r["ph"], r["cd"], r["t"], r["mc"], r["ch"], r["hd"], r["ac"], r["tg"], r["au"])
                   for r in ls] for key, ls in self.lines.items()}
 
-    def slot(self, hero: int, s: int, t: float) -> tuple[dict, float] | None:
-        """Slot s's line in force at t and the cooldown left then (s), or None when the slot is empty."""
-        key = (hero, s)
-        i = bisect.bisect_right(self.t.get(key, []), t + 1e-3) - 1
-        if i < 0 or self.lines[key][i].get("gone"):
-            return None
-        r = self.lines[key][i]
-        return r, max(0.0, r["cd"] - (t - r["t"]))
-
 
 def rows_at(ab: Abil, ep: int, step: int, hero: int, who: int, t: float, mana: float) -> list[tuple]:
     """A hero's abil.parquet rows at one step.
@@ -731,7 +721,7 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
                 if heroes and pair[team] not in heroes:
                     continue
                 demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=True, data=data, kvs=kvs, ground=ground)
-                yield ({**obs.horn_fields(str(g["id"]), pair[team], 0.0, offset), "match": str(g["id"]), "order_dt": 0.0,
+                yield ({**obs.horn_fields(str(g["id"]), pair[team], 0.0, offset), "match": str(g["id"]),
                         "pov": "rad" if team == 2 else "dire", "hero": pair[team], "them": pair[5 - team], "fold": fold,
                         "split": split}, demo, orders, ab)
 
@@ -1025,7 +1015,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
             if st_ is not None and st_ < n:
                 a["K"].append((ep, st_, k_["ent"], int(k_["team"] == demo.us), 1 if k_["kent"] == demo.ours else 2 if k_["kent"] == demo.them else 0,
                                int(k_["kteam"] == k_["team"]), int(k_["inf"] == "dota_unknown")))
-        a["E"].append({"ep": ep, "lane": x["id"], "seed": 0, "match": x["match"], "steps": n, "order_dt": 0.0, "source": "heroes",
+        a["E"].append({"ep": ep, "lane": x["id"], "match": x["match"], "steps": n,
                        **{k: x[k] for k in ("pov", "hero", "them", "fold", "split", "true_start_s", "offset_s", "clock_basis") if k in x}})
     for s, a in acc.items():
         o = out / s

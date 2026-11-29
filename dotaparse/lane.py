@@ -21,16 +21,10 @@ from pathlib import Path
 
 ORDER = {1: "move", 2: "move_to", 3: "attack_move", 4: "attack", 5: "cast_pos", 6: "cast_target", 8: "cast",
          10: "hold", 11: "learn", 15: "rune", 16: "buy", 21: "stop"}
-SOLO_RANGE, PROJ_WINDOW, MELEE_WINDOW = 1600, 1.2, 0.7
-HEIGHT_STEP = 64  # a unit sees ground up to this far above its own (height levels are 128 apart); trees are not modelled
 
 
 class Vision:
-    """A replay's vision sources (the lane file's "v" lines), indexed by time.
-
-    Replays network no visibility, so where a frame has no "vis" field, visibility is modelled from these sources: a
-    unit is seen when a unit of that team is within its day or night vision range and stands no lower than it
-    (up to HEIGHT_STEP).
+    """A replay's vision sources (the lane file's "v" lines), indexed by time: the time of day and the units' heights.
 
     Args:
         lines: the "v" lines in time order, each with its time "t" and its units "u".
@@ -39,23 +33,10 @@ class Vision:
     def __init__(self, lines: list[dict]):
         self.times = [v["t"] for v in lines]
         self.lines = lines
-        self.cache: dict[tuple[int, int, int], bool | None] = {}
 
     def at(self, t: float) -> int:
         """The index of the first vision line at or after t (the last line if none)."""
         return min(bisect.bisect_left(self.times, t - 1e-3), len(self.times) - 1)
-
-    def seen(self, i: int, team: int, ent: int) -> bool | None:
-        """Whether `team` sees unit `ent` at vision line i (None when the unit is not in that line)."""
-        key = (i, team, ent)
-        if key not in self.cache:
-            v = self.lines[i]
-            tgt = next((u for u in v["u"] if u[0] == ent), None)
-            day = 0.25 <= v["tod"] < 0.75
-            self.cache[key] = None if tgt is None else any(
-                tm == team and math.dist((x, y), tgt[2:4]) <= (dr if day else nr) and tgt[4] <= z + HEIGHT_STEP
-                for _, tm, x, y, z, dr, nr, *_ in v["u"])
-        return self.cache[key]
 
 
 try:  # orjson parses lane files several times faster than json, with the same values

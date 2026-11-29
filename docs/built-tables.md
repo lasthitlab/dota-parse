@@ -429,7 +429,6 @@ A JSON list, one record per episode, in `ep` order:
 | `hero`, `them` | Our hero and theirs, class names without `CDOTA_Unit_Hero_` |
 | `split`, `fold` | `"train"` with fold 0-3, or `"test"` with fold -1, from the sha1 of the match id |
 | `true_start_s`, `offset_s`, `clock_basis` | Step 0 in true game time (0), the shift from the stored frame time to true time, and its basis (`"first_frame"`) |
-| `seed`, `order_dt`, `source` | Constant bookkeeping fields: 0, 0.0, `"heroes"` |
 
 ### flags
 

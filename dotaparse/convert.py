@@ -107,7 +107,6 @@ def light_batch(sp, eps):
     lt, ltg, lpx, lpy = pick("type", np.int64), pick("tgt", np.int64), pick("px", np.float64), pick("py", np.float64)
     llm = pick("lm", np.int64) if "lm" in sp.S else None  # (the label mask of dotaparse.clean_labels: LABEL_MASKED)
     ghx, ghy = x[hr], y[hr]
-    os_ = sp.os[eps][g_b]
     cell_now = cells(lpx - ghx, lpy - ghy)
     ep_v = g_b[vg]; lab_v = has[vg]; iv = np.arange(len(vg))
     run = np.maximum.accumulate(np.where(lab_v, iv, -1)) if len(vg) else iv
@@ -122,12 +121,12 @@ def light_batch(sp, eps):
     pv = np.full(ng, -1); pv[vg[okb]] = vg[before[okb]]
     pok = pv >= 0; pvv = np.maximum(pv, 0)
     cell_prev_here = cells(lpx[pvv] - ghx, lpy[pvv] - ghy)
-    la = valid & pok & (g_s - 1 >= os_)
+    la = valid & pok
     t_ = lt[pvv]
     la_tgt = np.where(la & (t_ == 2), ltg[pvv], -1)
     sp.last_hist = (g_b[valid], g_s[valid], la[valid], t_[valid], cell_prev_here[valid], (g_s - change[pvv])[valid], la_tgt[valid])
     vi = np.flatnonzero(valid)
-    V[g_b[vi], g_s[vi]] = g_s[vi] >= os_[vi]
+    V[g_b[vi], g_s[vi]] = True
     q = qr; bq, sq, rq = b[q], st[q], rank[q]
     lq = la_tgt[gid[q]]
     X1[bq, sq, rq] = kind[q] == 1; X27[bq, sq, rq] = (lq >= 0) & (ent[q] == lq); M[bq, sq, rq] = True

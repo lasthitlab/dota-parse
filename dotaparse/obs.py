@@ -7,7 +7,7 @@ into steps of STEP seconds, each step taking its nearest frame, and returns per 
   units   our hero; their hero when alive and seen by our team; the lane creeps within VIEW of our hero (ours, and theirs
           when our team sees them); with towers=True each team's mid tier 1 and 2 (kind TOWER). The columns are
           stepdata.UNIT_COLS, then EXTRA_COLS, then STAT_COLS, and WORLD_COLS in Demo.world_rows.
-  ground  the 32 ground heights around our hero (ground_rings) and our mana (stepdata.GROUND_COLS).
+  ground  the 32 ground heights around our hero (ground_rings_np) and our mana (stepdata.GROUND_COLS).
 
 Demo.orders gives the window's orders of our hero in the label form stepdata.step_rows reads.
 
@@ -139,11 +139,6 @@ def _ground_np(path: str):
     ang = np.repeat(np.arange(16) * math.pi / 8, 2); r = np.tile([200.0, 400.0], 16)
     da = r * np.array([math.cos(a) for a in ang]); db = r * np.array([math.sin(a) for a in ang])  # math's cos/sin, not numpy's, for bit-identical values
     return origin, step, cells, np.asarray(rows, np.int64), da, db
-
-
-def ground_rings(xs: list[float], ys: list[float], d: tuple[float, float], l: tuple[float, float], ground: str) -> list[list[int]]:
-    """ground_rings_np as Python lists."""
-    return ground_rings_np(xs, ys, d, l, ground).tolist()
 
 
 def ground_rings_np(xs, ys, d: tuple[float, float], l: tuple[float, float], ground: str):
@@ -305,10 +300,6 @@ class Demo:
             kv, speed = self.attack["creep"][KIND_LETTER[kind]], 1.0
         return (int(round((dmin + dmax) / 2 + bonus)), int(round(1000 * bat / speed)), int(round(1000 * kv["point"])),
                 int(kv["proj"]), int(rng), int(round(10 * armor)))
-
-    def recent(self, t: float, window: float) -> list[tuple[int, int, float]]:
-        """The launches in (t - window, t]."""
-        return self.launches[bisect.bisect_right(self.launch_t, t - window + 1e-3):bisect.bisect_right(self.launch_t, t + 1e-3)]
 
     def frame_index(self, t: float) -> int:
         """The index of the first frame at or after t (the last frame if none)."""
