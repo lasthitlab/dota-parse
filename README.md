@@ -102,7 +102,12 @@ uv run python scripts/build_pack.py mypack.parse.tar mypack.json out
 - [docs/rune-sight.md](docs/rune-sight.md): power-rune spot fog-of-war model.
 - [docs/attacks.md](docs/attacks.md) & [docs/vector-casts.md](docs/vector-casts.md): attack and vector-cast labels.
 
-## 7. License
+## 7. Acknowledgements
+
+Built on [clarity](https://github.com/skadistats/clarity) by [Martin Schrodt](https://github.com/spheenik), which makes
+parsing Dota 2 Source 2 replays fast and reliable.
+
+## 8. License
 
 MIT License ([LICENSE](LICENSE)). Third-party notices are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
