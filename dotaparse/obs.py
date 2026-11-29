@@ -562,7 +562,7 @@ class Demo:
         self.world_rows = np.stack([i16v(X), i16v(Y), wfx, wfy, np.where(has, i16v(X[TGi] - X), 0), np.where(has, i16v(Y[TGi] - Y), 0)], 1)
         ST = np.fromiter(itertools.chain.from_iterable(c_stats), np.int64, len(STAT_COLS) * N).reshape(N, len(STAT_COLS))
         units = {"ep": np.full(N, ep, np.int64), "step": J_, "ent": row_ent, "kind": K_, "side": SIDE, "x": i16v(A), "y": i16v(B),
-                 "z": Z, "hp": hp, "health": raw, "tgt": np.full(N, -1, np.int64), "seen": SEEN, "fx": FXY[:, 0], "fy": FXY[:, 1],
+                 "z": Z, "hp": hp, "health": raw, "seen": SEEN, "fx": FXY[:, 0], "fy": FXY[:, 1],
                  "act": ACT, "lage": lage, "inc": INC, "sp": has.astype(np.int64), "sx": sx.astype(np.int64), "sy": sy.astype(np.int64),
                  **{c: ST[:, j] for j, c in enumerate(STAT_COLS)}, "_ent": E, "_t": FT}
         return units, grounds, n

@@ -28,10 +28,10 @@ import numpy as np
 # m the modifiers (key ut: their unit's track index in the episode, -1 none), a the abilities, g the globals with the
 # world ground ring, the time of day and their hero alive, h both frames' standing order; SMALL the names in
 # small_lane.npz / small_world.npz, per game [G, Tg]: M Yt Yg Yc V cp Ys Yu Yq, then the per-step token counts
-from dotabc.data import BLOCK, LOSS, SMALL  # noqa: F401 (re-exported)
+from dotabc.data import BLOCK, LOSS, SMALL, STORED_LAYOUT, offset  # noqa: F401 (re-exported)
+from dotabc.data import starts_of as starts
 from dotabc.streams import HCOLS, TABLES, WHOLE_UCOLS  # noqa: F401
 
-LAYOUT_VERSION = 2  # the stored layout's version (meta.json input "layout_version"; 2: ground.parquet's mana alone)
 
 
 def world(D: dict) -> dict:
@@ -51,31 +51,6 @@ def world(D: dict) -> dict:
     if "casts" in D:
         W["casts"] = {**D["casts"], "px": D["casts"]["wpx"], "py": D["casts"]["wpy"]}
     return W
-
-
-def offset(e: dict) -> int:
-    """A game's crop grid offset.
-
-    Args:
-        e: the game's episodes.json record (uses `match` and `pov`).
-
-    Returns:
-        md5("{match}:{pov}") mod LOSS, in [0, LOSS): fixed by the match and side.
-    """
-    return int(hashlib.md5(f"{e['match']}:{e['pov']}".encode()).hexdigest(), 16) % LOSS
-
-
-def starts(e: dict) -> np.ndarray:
-    """A game's block starts.
-
-    Args:
-        e: the game's episodes.json record (uses `match`, `pov`, `steps`).
-
-    Returns:
-        [blocks] int64, sorted: 0, then offset(e) + BLOCK j below the game's steps. A crop's loss window is then whole
-        blocks, so no block is decoded for a few of its steps.
-    """
-    return np.unique(np.r_[0, np.arange(offset(e), e["steps"], BLOCK)])
 
 
 def blocks(D: dict) -> tuple[dict, list]:
@@ -126,4 +101,4 @@ def hist_join(hl, hw) -> dict:
 
 def whole_meta(meta: dict) -> dict:
     """traj.input_meta's record plus the layout version ("layout_version") and whole_md5, this file's md5 (informational)."""
-    return {**meta, "layout_version": LAYOUT_VERSION, "whole_md5": hashlib.md5(Path(__file__).read_bytes()).hexdigest()}
+    return {**meta, "layout_version": STORED_LAYOUT, "whole_md5": hashlib.md5(Path(__file__).read_bytes()).hexdigest()}

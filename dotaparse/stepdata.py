@@ -8,9 +8,7 @@ that turns cleaned orders into step labels (step_rows), and read(), which loads 
   units.parquet   a row per unit per step: ep (episode index), step, ent (entity index; -1 our hero, -2 their hero),
                   kind (0 our hero, 1 their hero, 2 melee, 3 ranged, 4 siege creep; build adds 5 tower and 6 rune
                   spot), side (0 us, 1 them), x y z (lane frame, world units: +x toward their tower, +y to the left;
-                  z the height), hp (health fraction x 255), health (raw health, creeps and towers only), tgt (the
-                  attack target; always -1 in tables built from replays, which do not network attack targets), seen
-                  (a hero: visible to the other team; other rows 1), fx fy (facing in the lane frame x 100)
+                  z the height), hp (health fraction x 255), health (raw health, creeps and towers only), seen (a hero: visible to the other team; other rows 1), fx fy (facing in the lane frame x 100)
   steps.parquet   a row per step that has a label (the rest are no-ops): ep, step, type (1 move, 2 attack, 3 hold,
                   4 cast, 5 stop; move_to and attack_move count as move), tgt (an attack's target entity index, -2
                   their hero, -1 unresolved; -1 on a cast), px py (a move's
@@ -39,7 +37,7 @@ TYPE = {"move": 1, "move_to": 1, "attack_move": 1, "attack": 2, "hold": 3, "cast
 FATE = {"label": 0, "overwritten": 1, "attack_rep": 2, "windup": 3, "clean_rep": 4, "no_type": 5, "no_pos": 6,
         "outside": 7, "pre_window": 8, "no_frame": 9,
         "inserted": 10}  # (labels_all.parquet only: an attack label the cleaning inserted, not a click)
-UNIT_COLS = ("ep", "step", "ent", "kind", "side", "x", "y", "z", "hp", "health", "tgt", "seen", "fx", "fy")
+UNIT_COLS = ("ep", "step", "ent", "kind", "side", "x", "y", "z", "hp", "health", "seen", "fx", "fy")
 NGROUND = 32  # the ground around our hero: 16 directions x (200, 400)
 GROUND_COLS = ("ep", "step") + tuple(f"g{i}" for i in range(NGROUND)) + ("mana",)
 STEP_COLS = ("ep", "step", "type", "tgt", "px", "py", "n")
@@ -54,7 +52,7 @@ def schemas():
     import pyarrow as pa
     u = pa.schema([("ep", pa.int32()), ("step", pa.uint16()), ("ent", pa.int16()), ("kind", pa.uint8()), ("side", pa.uint8()),
                    ("x", pa.int16()), ("y", pa.int16()), ("z", pa.int16()), ("hp", pa.uint8()), ("health", pa.uint16()),
-                   ("tgt", pa.int16()), ("seen", pa.uint8()), ("fx", pa.int8()), ("fy", pa.int8())])
+                   ("seen", pa.uint8()), ("fx", pa.int8()), ("fy", pa.int8())])
     g = pa.schema([("ep", pa.int32()), ("step", pa.uint16())] + [(f"g{i}", pa.int16()) for i in range(NGROUND)]
                   + [("mana", pa.int16())])
     s = pa.schema([("ep", pa.int32()), ("step", pa.uint16()), ("type", pa.uint8()), ("tgt", pa.int16()), ("px", pa.int16()),
@@ -70,7 +68,7 @@ def i16(v: float) -> int:
 VIEW = 1600  # the bot's view: lane creeps within this distance of our hero, of those the units our team's vision shows
 
 
-def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_steps: int, mask: bool = False,
+def step_rows(ep: int, orders: list[dict[str, Any]], n_steps: int, mask: bool = False,
               src: bool = False, fate: dict | None = None) -> Iterator[tuple]:
     """The steps.parquet rows of one episode: the cleaned orders at their steps.
 
@@ -80,9 +78,8 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
 
     Args:
         ep: the episode index.
-        trace: {"frames": [{"creeps": [{"ent", "ref"}]}]}, used to resolve an attack target given by creep "ref".
-        orders: the cleaned orders (dicts with "dt", "order" and optionally "pos", "target_ent", "target",
-            "lm"), in any order.
+        orders: the cleaned orders (dicts with "dt", "order" and optionally "pos", "target_ent", "target"
+            ("h" their hero), "lm"), in any order.
         n_steps: the episode's steps.
         mask: add a last column lm, the label order's "lm" (dotaparse.clean_labels: 1 means no type, cell or target
             loss).
@@ -94,8 +91,6 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
         (ep, step, type, tgt, px, py, n) tuples in step order, plus (lm,) when mask is set, plus (rk, tc, nu, seq)
         when src is set.
     """
-    frames = trace["frames"]
-    at = lambda step: frames[min(len(frames) - 1, step)]
     taken: dict[int, tuple] = {}
     per_step: dict[int, int] = {}
     won: dict[int, Any] = {}  # step -> the cid of its label order
@@ -114,14 +109,10 @@ def step_rows(ep: int, trace: dict[str, Any], orders: list[dict[str, Any]], n_st
             continue
         tgt, px, py = -1, 0, 0
         if ty == 2:
-            f = at(step)
             if "target_ent" in o:
                 tgt = i16(o["target_ent"])
             elif o.get("target") == "h":
                 tgt = -2
-            else:
-                ref = str(o.get("target"))
-                tgt = next((i16(c["ent"]) for c in f["creeps"] if str(c.get("ref")) == ref), -1)
         if ty == 1:
             if not o.get("pos"):
                 if cid is not None:
@@ -150,7 +141,7 @@ def read(out: Path) -> dict[str, Any]:
 
     Returns:
         {"episodes": [records], "units": {col: numpy array}, "steps": {col: list}} and, when present,
-        "ground": {col: numpy array}. Units without facing columns get fx = fy = 0 (int8).
+        "ground": {col: numpy array}.
     """
     import pyarrow.parquet as pq
     out = Path(out)

@@ -30,7 +30,7 @@ Contents
 - **The lane frame.** `x y`, `fx fy`, `sx sy`, `px py` and `g0..g31` are in the POV side's lane frame. Its origin is
   our mid tier 1 tower. `+x` (along) points from that tower toward their mid tier 1, and `+y` (across) is `along` turned
   90 degrees to the left. The `w*` columns hold the same quantities in world axes.
-- **ent codes.** Unit columns named `ent` or `tgt` use one code: -1 our hero, -2 their hero, `-20 + k` rune spot `k`
+- **ent codes.** Columns named `ent` or `tgt` use one code: -1 our hero, -2 their hero, `-20 + k` rune spot `k`
   (kind 6), otherwise the entity index.
 - **Integers.** Values are rounded and clipped to their column's type (`obs.i16` for int16).
 - **Compression.** Every table is written with zstd.
@@ -55,7 +55,6 @@ One row per unit per step. A step's rows are:
 | `x y z` | int16 | Position, lane frame, world units. `z` is the height. |
 | `hp` | uint8 | Health fraction x 255 |
 | `health` | uint16 | Raw health (creeps and towers only) |
-| `tgt` | int16 | The attack target. Always -1 in tables built from replays, which do not network attack targets. |
 | `seen` | uint8 | Their hero: visible to our team. Other rows 1. |
 | `fx fy` | int8 | Facing in the lane frame x 100 |
 | `act` | int16 | Activity (`ACT_DOTA_*`: `m_NetworkActivity` in the replay, `GetAnimActivity` in the bot API) |
@@ -96,7 +95,7 @@ Where the values come from:
   launches (`act` 0, `lage` 255, `inc sp sx sy wsx wsy` 0), and the level, vitals and modifiers as last seen. Their
   hero's death clears the memory.
 - **Rune-spot rows.** `x y` are the spot's lane-frame position, `wx wy` its world position, `z` its ground,
-  `tgt` -1 and `lage` 255.
+  and `lage` 255.
 
 ## 3. steps.parquet
 
@@ -473,7 +472,7 @@ which module writes what.
 
 What goes into the streams:
 
-- **u: units.** The unit columns from `kind` to `bdp` and the whole-game columns (41), keyed by `ent`. `tgt` is not stored.
+- **u: units.** The unit columns from `kind` to `bdp` and the whole-game columns (41), keyed by `ent`.
 - **m: modifiers.** `rem st`, keyed by the unit's track and `mod`.
 - **a: abilities.** The 11 state columns, keyed by `who` and `slot`.
 - **g: globals.** The ground ring, our mana and the whole-game ground columns (67).

@@ -73,9 +73,9 @@ def test_step_rows_sources_and_fates():
           {"dt": 0.3, "order": "pickup_rune", "cid": 3},               # no label type
           {"dt": 9.0, "order": "hold", "cid": 4},                      # past the end
           {"dt": 0.4, "order": "attack", "target_ent": 5, "ins": "amove", "rk": 64}]  # inserted: no cid
-    base = list(step_rows(0, {"frames": [{"creeps": []}]}, od, 10))
+    base = list(step_rows(0, od, 10))
     fate = {}
-    full = list(step_rows(0, {"frames": [{"creeps": []}]}, od, 10, src=True, fate=fate))
+    full = list(step_rows(0, od, 10, src=True, fate=fate))
     assert [r[:7] for r in full] == base  # the source columns only append
     assert full[0][7:] == (4, 90, 2, 1) and full[1][7] == 64
     assert fate == {0: FATE["overwritten"], 1: FATE["label"], 2: FATE["no_pos"], 3: FATE["no_type"], 4: FATE["outside"]}

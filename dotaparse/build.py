@@ -193,7 +193,6 @@ LABEL_FIELDS = (("ep", "int32"), ("step", "int16"), ("cid", "int32"), ("t", "flo
                 ("wpx", "int16"), ("wpy", "int16"), ("lm", "uint8"), ("rk", "uint8"), ("tc", "uint8"), ("nu", "uint8"),
                 ("seq", "uint8"), ("slot", "int16"), ("ab", "int16"), ("item", "uint8"), ("iid", "int16"), ("islot", "int8"),
                 ("ctgt", "int16"), ("cpx", "int16"), ("cpy", "int16"), ("cwx", "int16"), ("cwy", "int16"), ("beh", "int16"))
-_TRACE0 = {"frames": [{"creeps": []}]}  # step_rows' trace: the build's labels never resolve a target by creep ref
 _NO_CAST = (-1, 0, 0, 0, -1, -9, 0, 0, 0, 0, 0)  # labels_all's cast columns of a click that is not a cast
 
 
@@ -242,10 +241,10 @@ def _single(ep: int, o: dict) -> tuple:
 
     Past the episode's end too (fate outside); type 0 (tgt -1, points 0) for an order step_rows gives no label.
     """
-    r = list(stepdata.step_rows(ep, _TRACE0, [o], 1 << 20, True, src=True))
+    r = list(stepdata.step_rows(ep, [o], 1 << 20, True, src=True))
     if not r:
         return (0, -1, 0, 0, 0, 0, int(o.get("lm", 0)), o.get("rk", 0), o.get("tc", 0), o.get("nu", 0), o.get("seq", 0))
-    w = list(stepdata.step_rows(ep, _TRACE0, [{**o, "pos": o["wpos"]} if "wpos" in o else o], 1 << 20))
+    w = list(stepdata.step_rows(ep, [{**o, "pos": o["wpos"]} if "wpos" in o else o], 1 << 20))
     r = r[0]
     return (r[2], r[3], r[4], r[5], w[0][4], w[0][5]) + r[7:]
 
@@ -268,7 +267,7 @@ def label_rows(ep: int, n: int, od: list[dict], base: dict, ck: list[tuple], sta
         LABEL_FIELDS tuples sorted by (step, t, cid) (inserted labels: cid -1, after the clicks of equal time).
     """
     fw: dict = {}  # the final orders' fates by position: which order is each step's label
-    list(stepdata.step_rows(ep, _TRACE0, [{**o, "cid": k} for k, o in enumerate(od)], n, fate=fw))
+    list(stepdata.step_rows(ep, [{**o, "cid": k} for k, o in enumerate(od)], n, fate=fw))
     final = {o["cid"]: (k, o) for k, o in enumerate(od) if "cid" in o and "ins" not in o}
     rows = []
 
@@ -820,7 +819,7 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
     csch = pa.schema(list(csch) + [pa.field("wpx", i16t), pa.field("wpy", i16t)])
     ix = {c: ucols.index(c) for c in ucols}
     rune_row = [0] * len(ucols)
-    for c, v in (("tgt", -1), ("lage", obs.LAGE_MAX), ("kind", obs.RUNE), ("rty", -1)):
+    for c, v in (("lage", obs.LAGE_MAX), ("kind", obs.RUNE), ("rty", -1)):
         rune_row[ix[c]] = v
     sec = UNTIL
     scols = stepdata.STEP_COLS + ("wpx", "wpy", "lm")
@@ -966,9 +965,9 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
                 o["rk"] = RK["stop_hold"]
             elif o.get("amove"):
                 o["rk"] = RK["amove_move"]
-        sr = list(stepdata.step_rows(ep, {"frames": [{"creeps": []}]}, od, n, True, src=True, fate=fates))
+        sr = list(stepdata.step_rows(ep, od, n, True, src=True, fate=fates))
         # the same rows with the clicks' world points
-        sw = list(stepdata.step_rows(ep, {"frames": [{"creeps": []}]}, [{**o, "pos": o["wpos"]} if "wpos" in o else o for o in od], n))
+        sw = list(stepdata.step_rows(ep, [{**o, "pos": o["wpos"]} if "wpos" in o else o for o in od], n))
         assert [r[:4] for r in sr] == [r[:4] for r in sw], "build: world labels not the lane's"
         sr = [r[:7] + w[4:6] + r[7:] for r, w in zip(sr, sw)]
         a["S"] += sr
