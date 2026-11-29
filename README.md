@@ -38,8 +38,8 @@ replay .dem
 |---|---|---|---|
 | Input replay (`.dem`, 360 s head / full match) | ~15 MB / ~50 MB | 1× | — |
 | Java parse (`*.jsonl.zst`) | ~1.7 MB | ~9× vs 360 s head (~30× vs full) | ~0.8 s / ~2.5–4 s |
-| Built Parquet tables (zstd, all tables) | ~1.2–1.4 MB | ~11× vs 360 s head (~35–40× vs full) | ~2.0 s / ~4–5 s |
-| **Total (end-to-end)** | **~1.3 MB** | **~11× (head) / ~35–40× (full)** | **~3 s / ~7–9 s** |
+| Built Parquet tables (zstd, all tables) | ~1.0 MB | ~15× vs 360 s head (~50× vs full) | ~2.0 s / ~4–5 s |
+| **Total (end-to-end)** | **~1.0 MB** | **~15× (head) / ~50× (full)** | **~3 s / ~7–9 s** |
 
 Both stages scale across CPU cores (`--threads` in `scripts/parse.py`, `--workers` in `scripts/build_pack.py`).
 

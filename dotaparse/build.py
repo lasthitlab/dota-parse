@@ -745,6 +745,8 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
                     continue
                 demo = obs.Demo(lane_p, ents[team], ents[5 - team], towers=True, data=data, kvs=kvs, ground=ground)
                 yield ({**obs.horn_fields(str(g["id"]), pair[team], 0.0, offset), "match": str(g["id"]),
+                        "build": int(g["build"]),
+                        "frame": [float(demo.lane.own[0]), float(demo.lane.own[1]), float(demo.lane.dir[0]), float(demo.lane.dir[1])],
                         "pov": "rad" if team == 2 else "dire", "hero": pair[team], "them": pair[5 - team], "fold": fold,
                         "split": split}, demo, orders, ab)
 
@@ -786,7 +788,8 @@ def whole_units(a: dict, ucols: tuple, schema, rune_row: list):
         for c, j in (("wx", 0), ("wy", 1), ("z", 2)):  # the map's spawner place (z: its ground, the u lines' z)
             R[ix[c]] = np.concatenate([np.tile([int(round(s[j])) for s in sp], len(st)) for _, st, _, _, sp in RS])
     T = pa.concat_tables([T, Tf, pa.table({c: pa.array(r, f.type) for c, r, f in zip(ucols, R, schema)}, schema=schema)])
-    return T.take(np.lexsort((T["step"].to_numpy(), T["ep"].to_numpy())))
+    T = T.take(np.lexsort((T["step"].to_numpy(), T["ep"].to_numpy())))
+    return T.drop_columns(["x", "y", "fx", "fy", "sx", "sy"])
 
 
 def ucat(parts: list[dict], names: tuple) -> dict:
@@ -877,13 +880,14 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
     ORDER_FIELDS = (
         ("ep", "int32"), ("cid", "int32"), ("step", "int16"), ("dt", "float32"), ("t_click", "float32"),
         ("ty", "uint8"), ("order", "string"), ("tgt", "int32"), ("otgt", "int32"),
-        ("px", "int16"), ("py", "int16"), ("wpx", "int16"), ("wpy", "int16"), ("has_pos", "uint8"),
+        ("wpx", "int16"), ("wpy", "int16"), ("has_pos", "uint8"),
         ("rk", "uint8"), ("tc", "uint8"), ("nu", "uint8"), ("seq", "uint8"), ("windup", "uint8"),
-        ("slot", "int16"), ("ab", "int16"), ("item", "int16"), ("ctgt", "int16"), ("cpx", "int16"), ("cpy", "int16"),
+        ("slot", "int16"), ("ab", "int16"), ("item", "int16"), ("ctgt", "int16"),
         ("beh", "int16"), ("iid", "int16"), ("temp", "uint8"), ("tpx", "float32"), ("tpy", "float32"),
     )
     osch = pa.schema([(c, getattr(pa, t)()) for c, t in ORDER_FIELDS])
     swsch = pa.schema([("ep", pa.int32()), ("t", pa.float32()), ("step", pa.int16()), ("tgt", pa.int32()), ("how", pa.uint8())])
+    gsch_dyn = pa.schema([("ep", pa.int32()), ("step", pa.int16()), ("mana", pa.int16()), ("tod", pa.int16()), ("alive", pa.uint8())])
     acc = {s: {"U": [], "G": [], "A": [], "E": [], "IR": [], "IL": [], "RUNE": [], "XW": [], "FOG": [], "K": [], "VC": [], "CK": [], "MI": [], "OD": [], "SW": [], "ATT": [], "skipped": 0, "nU": 0} for s in ("train", "test")}
     ist: dict = defaultdict(int)
     skipped: dict = {}
@@ -959,11 +963,10 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
                           ab.spots))
         a["fog_rows"] = a.get("fog_rows", 0) + len(fog)
         gst = grounds[:, 1].tolist()
-        hw = [next(h for h in fs[s_]["h"] if h[0] == demo.ours) for s_ in gst]
-        rings = obs.ground_rings_np([h[1] for h in hw], [h[2] for h in hw], (1.0, 0.0), (0.0, 1.0), demo.ground)
         ta = np.array([(obs.i16(10000 * (demo.vision.lines[demo.vision.at(fs[s_]["t"])]["tod"] if demo.vision.lines else 0)), int(alive[s_]))
                        for s_ in gst], np.int64).reshape(len(gst), 2)
-        grounds = np.concatenate([grounds, rings, ta], 1)
+        # dynamic globals only (ep, step, mana, tod, alive); static ground-height rings are derived downstream from dotatables.maps
+        grounds = np.concatenate([grounds[:, :2], grounds[:, -1:], ta], 1)
         ts_, iorders = ab.lane_bits
         r_, l_ = item_obs.episode_rows(ep, {"lane": x["id"], "steps": n}, demo.ours, ab.isc, ts_, iorders, ids, ist)
         a["IR"] += r_; a["IL"] += l_
@@ -994,19 +997,19 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             if step in seen_them and demo.them in hs:
                 a["A"] += rows_at(ab, ep, step, demo.them, 1, f["t"], hs[demo.them][5])
         item_names = {ev[2]: ev[1] for slots in ab.isc.slots.get(demo.ours, {}).values() for ev in slots if ev[1] and ev[2] >= 0}
-        # orders.parquet: every raw hero order in 0..UNTIL (lossless; cleaning and 0.1 s dedupe run downstream)
+        # orders.parquet: every raw hero order in 0..UNTIL (world coords only; cleaning & lane rotation run downstream)
         for o in od:
             step = int(round(o["dt"] / obs.STEP))
             wup = int(windup_repeat(ab, demo.ours, o))
             tgt = -2 if o.get("target") == "h" else int(o.get("target_ent", -1))
             has_pos = int("pos" in o)
-            px, py = (obs.i16(o["pos"][0]), obs.i16(o["pos"][1])) if has_pos else (0, 0)
             wpx, wpy = (obs.i16(o["wpos"][0]), obs.i16(o["wpos"][1])) if "wpos" in o else (0, 0)
-            slot, abid, is_it, ctgt, cpx, cpy, beh_v, iid = -1, 0, 0, -9, 0, 0, 0, 0
+            slot, abid, is_it, ctgt, beh_v, iid = -1, 0, 0, -9, 0, 0
             temp, tpx, tpy = 0, float("nan"), float("nan")
             if o["ty"] in CAST_TYPES:
                 c_ = cast_cols(o, ab, demo.ours, demo.them, item_names, ids)
-                slot, abid, is_it, ctgt, cpx, cpy, beh_v, iid = c_[:8]
+                slot, abid, is_it, ctgt = c_[0], c_[1], c_[2], c_[3]
+                beh_v, iid = c_[6], c_[7]
                 wpx, wpy = c_[8:10]
                 _, _, _, temp, tpx, tpy = cast_src(o, clicks_all)
                 if not wup and step < n and o["ty"] == 5 and not is_it and beh(c_[10], ab.kvs) & BEH["VECTOR_TARGETING"]:
@@ -1020,9 +1023,9 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             a["OD"].append((
                 ep, int(o["cid"]), step, float(o["dt"]), float(o["t_click"]),
                 int(o["ty"]), str(o["order"]), tgt, int(o.get("otgt", 0)),
-                px, py, wpx, wpy, has_pos,
+                wpx, wpy, has_pos,
                 int(o["rk"]), int(o["tc"]), int(o.get("nu", 0)), int(o.get("seq", 0)), wup,
-                slot, abid, is_it, ctgt, cpx, cpy, beh_v, iid, temp, float(tpx), float(tpy),
+                slot, abid, is_it, ctgt, beh_v, iid, temp, float(tpx), float(tpy),
             ))
         # swings.parquet: lossless attack swings of our hero (downstream uses for amove / implicit attack labels)
         for sw_t, sw_step, sw_tgt, sw_how in hero_swings(ab.lane_ev, demo.ours, ranged_of(ab.classes[demo.ours], ab.kvs), demo, x["start"], n):
@@ -1034,7 +1037,7 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
                 a["K"].append((ep, st_, k_["ent"], int(k_["team"] == demo.us), 1 if k_["kent"] == demo.ours else 2 if k_["kent"] == demo.them else 0,
                                int(k_["kteam"] == k_["team"]), int(k_["inf"] == "dota_unknown")))
         ep_rec = {"ep": ep, "lane": x["id"], "match": x["match"], "steps": n,
-                  **{k: x[k] for k in ("pov", "hero", "them", "fold", "split", "true_start_s", "offset_s", "clock_basis") if k in x}}
+                  **{k: x[k] for k in ("build", "frame", "pov", "hero", "them", "fold", "split", "true_start_s", "offset_s", "clock_basis") if k in x}}
         a["E"].append(ep_rec)
         a["ATT"] += attacks_mod.game_rows(ep, ep_rec, ab.att_lane, ab.att_pairs)
         if x["match"] not in att_seen:
@@ -1049,10 +1052,8 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         o = out / s
         o.mkdir(parents=True, exist_ok=True)
         pq.write_table(whole_units(a, ucols, us_, rune_row), o / "units.parquet", compression="zstd")
-        G = np.concatenate(a["G"]) if a["G"] else np.zeros((0, len(gcols)), np.int64)  # the episodes' ground arrays
-        if G.shape[1] != len(gcols):
-            raise ValueError(f"ground rows of {G.shape[1]} values for {len(gcols)} columns")
-        pq.write_table(pa.table({c: pa.array(G[:, j], gsch.field(c).type) for j, c in enumerate(gcols)}, schema=gsch), o / "ground.parquet", compression="zstd")
+        G = np.concatenate(a["G"]) if a["G"] else np.zeros((0, len(gsch_dyn)), np.int64)
+        pq.write_table(pa.table({f.name: pa.array(G[:, j], f.type) for j, f in enumerate(gsch_dyn)}, schema=gsch_dyn), o / "ground.parquet", compression="zstd")
         pq.write_table(pa.table({c: col for c, col in zip(ABIL_COLS, cols(a["A"], len(ABIL_COLS)))}, schema=asch), o / "abil.parquet", compression="zstd")
         isch = pa.schema([("ep", pa.int32()), ("kind", pa.int8()), ("a", pa.int16()), ("s0", pa.int16()), ("s1", pa.int16()), ("item", pa.int16()), ("charges", pa.uint16()), ("cd10", pa.int16())])
         pq.write_table(pa.table({f.name: col for f, col in zip(isch, cols(a["IR"], len(isch)))}, schema=isch), o / "items.parquet", compression="zstd")
