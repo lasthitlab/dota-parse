@@ -25,8 +25,10 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -794,13 +796,21 @@ def write_store(
     return {"G": len(G), "E": nblk, "bytes": nb}
 
 
-def merge(out: str | Path, shards: Sequence[str | Path]) -> dict[str, Any]:
+def merge(out: str | Path, shards: Sequence[str | Path], workers: int = 16) -> dict[str, Any]:
     """Merge Track Store shards into one Track Store (preserves all streams and event Parquets)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     dirs = [Path(s) for s in shards]
-    ms = [json.loads((d / "meta.json").read_text()) for d in dirs]
+    nw = max(1, int(workers))
+
+    def _map(fn, xs):
+        if nw <= 1 or len(xs) <= 1:
+            return [fn(x) for x in xs]
+        with ThreadPoolExecutor(max_workers=nw) as ex:
+            return list(ex.map(fn, xs))
+
+    ms = _map(lambda d: json.loads((d / "meta.json").read_text()), dirs)
     vocab_ref = ms[0]["input"]["vocab"]
     for d, m in zip(dirs[1:], ms[1:]):
         if m["input"]["vocab"] != vocab_ref:
@@ -811,27 +821,42 @@ def merge(out: str | Path, shards: Sequence[str | Path]) -> dict[str, Any]:
     file_names = list(ms[0]["files"].keys())
     tab_names = sorted({nm.split(".", 1)[0] for nm in file_names})
 
-    # Concatenate .bin streams
-    rows: dict[str, int] = {}
-    dts: dict[str, tuple[str, list[int]]] = {}
-    for nm in file_names:
-        dt, sh, _ = ms[0]["files"][nm]
-        dts[nm] = (dt, sh)
+    # Concatenate .bin streams (parallel across streams; skip stat/open when row count is 0)
+    dts: dict[str, tuple[str, list[int]]] = {
+        nm: (ms[0]["files"][nm][0], ms[0]["files"][nm][1]) for nm in file_names
+    }
+
+    def _merge_bin(nm: str) -> tuple[str, int]:
         tot = 0
         with open(out / f"{nm}.bin", "wb") as dst:
             for d, m in zip(dirs, ms):
-                tot += m["files"][nm][2]
-                src_p = d / f"{nm}.bin"
-                if src_p.exists() and src_p.stat().st_size:
-                    with open(src_p, "rb") as src:
-                        while buf := src.read(8 << 20):
-                            dst.write(buf)
-        rows[nm] = tot
+                n_rows = m["files"][nm][2]
+                tot += n_rows
+                if n_rows:
+                    with open(d / f"{nm}.bin", "rb") as src:
+                        shutil.copyfileobj(src, dst, 8 << 20)
+        return nm, tot
+
+    rows: dict[str, int] = dict(_map(_merge_bin, file_names))
 
     for k in tab_names:
-        np.save(out / f"{k}.cnt.npy", np.concatenate([np.load(d / f"{k}.cnt.npy") for d in dirs]))
+        cnts = _map(lambda d, k=k: np.load(d / f"{k}.cnt.npy"), dirs)
+        np.save(out / f"{k}.cnt.npy", np.concatenate(cnts))
 
     # Concatenate episodes, blocks, fi, dirs.txt, ep_meta
+    def _read_ep(dm: tuple[Path, dict[str, Any]]):
+        d, m = dm
+        eps = json.loads((d / "episodes.json").read_text())
+        blk = np.load(d / "blocks.npy")
+        fi = np.load(d / "fi.npy")
+        dp = d / "dirs.txt"
+        try:
+            dlines = [line for line in dp.read_text().splitlines() if line]
+        except FileNotFoundError:
+            dlines = list(m.get("dirs", []))
+        return eps, blk, fi, dlines
+
+    ep_parts = _map(_read_ep, list(zip(dirs, ms)))
     G: list[dict] = []
     blks: list[np.ndarray] = []
     fis: list[np.ndarray] = []
@@ -839,17 +864,13 @@ def merge(out: str | Path, shards: Sequence[str | Path]) -> dict[str, Any]:
     ep_meta: dict[str, list] = {"match": [], "build": [], "kvs": []}
     has_ep_meta = all("ep_meta" in m for m in ms)
     ne = 0
-    for d, m in zip(dirs, ms):
-        eps = json.loads((d / "episodes.json").read_text())
+    for (eps, blk, fi, dlines), m in zip(ep_parts, ms):
         base = len(G)
         G.extend({**e, "ep": e["ep"] + base} for e in eps)
-        blks.append(np.load(d / "blocks.npy") + [ne, 0])
+        blks.append(blk + [ne, 0])
         ne += m["E"]
-        fis.append(np.load(d / "fi.npy") + len(all_dirs))
-        if (d / "dirs.txt").exists():
-            all_dirs.extend(line for line in (d / "dirs.txt").read_text().splitlines() if line)
-        else:
-            all_dirs.extend(m.get("dirs", []))
+        fis.append(fi + len(all_dirs))
+        all_dirs.extend(dlines)
         if has_ep_meta:
             for k_m in ep_meta:
                 ep_meta[k_m].extend(m["ep_meta"][k_m])
@@ -859,17 +880,28 @@ def merge(out: str | Path, shards: Sequence[str | Path]) -> dict[str, Any]:
     (out / "episodes.json").write_text(json.dumps(G))
     (out / "dirs.txt").write_text("".join(f"{r}\n" for r in all_dirs))
 
-    # Concatenate sidecar Parquets
+    # Concatenate sidecar Parquets (parallel shard reads; fast-skip absent optional tables)
     for nm in (*EVENT_PARQUETS, "label_src", "cast_src", "labels_all"):
-        if all((d / f"{nm}.parquet").exists() for d in dirs):
-            ts = []
-            ep_off = 0
-            for d, m in zip(dirs, ms):
-                t = pq.read_table(d / f"{nm}.parquet")
-                j = t.column_names.index("ep")
-                ts.append(t.set_column(j, "ep", pc.add(t.column(j), pa.scalar(ep_off, t.schema.field(j).type))))
-                ep_off += m["G"]
-            pq.write_table(pa.concat_tables(ts), out / f"{nm}.parquet", compression="zstd")
+        if not (dirs[0] / f"{nm}.parquet").exists():
+            continue
+
+        def _read_pq(d: Path, nm: str = nm):
+            p = d / f"{nm}.parquet"
+            try:
+                return pq.read_table(p)
+            except FileNotFoundError:
+                return None
+
+        raw_ts = _map(_read_pq, dirs)
+        if any(t is None for t in raw_ts):
+            continue
+        ts = []
+        ep_off = 0
+        for t, m in zip(raw_ts, ms):
+            j = t.column_names.index("ep")
+            ts.append(t.set_column(j, "ep", pc.add(t.column(j), pa.scalar(ep_off, t.schema.field(j).type))))
+            ep_off += m["G"]
+        pq.write_table(pa.concat_tables(ts), out / f"{nm}.parquet", compression="zstd")
 
     nb = sum((out / f"{nm}.bin").stat().st_size for nm in file_names)
     Tg = max(m["Tg"] for m in ms)
@@ -897,12 +929,13 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("merge", help="merge Track Store shards into one Track Store")
     m.add_argument("--out", type=Path, required=True)
+    m.add_argument("--workers", type=int, default=16)
     m.add_argument("shards", type=Path, nargs="+")
     inf = sub.add_parser("info", help="print Track Store summary")
     inf.add_argument("store", type=Path)
     args = ap.parse_args(argv)
     if args.cmd == "merge":
-        merge(args.out, args.shards)
+        merge(args.out, args.shards, workers=args.workers)
     elif args.cmd == "info":
         meta = json.loads((args.store / "meta.json").read_text())
         print(json.dumps({k: v for k, v in meta.items() if k not in ("dirs", "ep_meta")}, indent=2))
