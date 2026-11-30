@@ -880,28 +880,44 @@ def merge(out: str | Path, shards: Sequence[str | Path], workers: int = 16) -> d
     (out / "episodes.json").write_text(json.dumps(G))
     (out / "dirs.txt").write_text("".join(f"{r}\n" for r in all_dirs))
 
-    # Concatenate sidecar Parquets (parallel shard reads; fast-skip absent optional tables)
+    # Concatenate sidecar Parquets (streamed in chunks via ParquetWriter -> bounded RAM)
+    chunk_sz = max(64, nw * 4)
     for nm in (*EVENT_PARQUETS, "label_src", "cast_src", "labels_all"):
         if not (dirs[0] / f"{nm}.parquet").exists():
             continue
 
         def _read_pq(d: Path, nm: str = nm):
-            p = d / f"{nm}.parquet"
             try:
-                return pq.read_table(p)
+                return pq.read_table(d / f"{nm}.parquet")
             except FileNotFoundError:
                 return None
 
-        raw_ts = _map(_read_pq, dirs)
-        if any(t is None for t in raw_ts):
-            continue
-        ts = []
+        out_p = out / f"{nm}.parquet"
+        writer = None
+        missing = False
         ep_off = 0
-        for t, m in zip(raw_ts, ms):
-            j = t.column_names.index("ep")
-            ts.append(t.set_column(j, "ep", pc.add(t.column(j), pa.scalar(ep_off, t.schema.field(j).type))))
-            ep_off += m["G"]
-        pq.write_table(pa.concat_tables(ts), out / f"{nm}.parquet", compression="zstd")
+        try:
+            for start in range(0, len(dirs), chunk_sz):
+                sub_dirs = dirs[start : start + chunk_sz]
+                sub_ms = ms[start : start + chunk_sz]
+                raw_ts = _map(_read_pq, sub_dirs)
+                if any(t is None for t in raw_ts):
+                    missing = True
+                    break
+                ts = []
+                for t, m in zip(raw_ts, sub_ms):
+                    j = t.column_names.index("ep")
+                    ts.append(t.set_column(j, "ep", pc.add(t.column(j), pa.scalar(ep_off, t.schema.field(j).type))))
+                    ep_off += m["G"]
+                chunk_tbl = pa.concat_tables(ts)
+                if writer is None:
+                    writer = pq.ParquetWriter(out_p, chunk_tbl.schema, compression="zstd")
+                writer.write_table(chunk_tbl)
+        finally:
+            if writer is not None:
+                writer.close()
+        if missing and out_p.exists():
+            out_p.unlink()
 
     nb = sum((out / f"{nm}.bin").stat().st_size for nm in file_names)
     Tg = max(m["Tg"] for m in ms)
