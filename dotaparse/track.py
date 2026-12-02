@@ -1061,7 +1061,11 @@ def finalize_zst_dir(
             zbytes = zp.read_bytes()
             sha256 = meta_by_name[zp.name]["sha256"] if (zp.name in meta_by_name and "sha256" in meta_by_name[zp.name]) else hashlib.sha256(zbytes).hexdigest()
             raw_hint = meta_by_name[zp.name].get("raw_size") if zp.name in meta_by_name else None
-            raw_buf = codec.decompress(zbytes, raw_hint, asbytes=False) if raw_hint else codec.decompress(zbytes, asbytes=False)
+            if raw_hint:
+                raw_buf = codec.decompress(zbytes, raw_hint, asbytes=False)
+            else:
+                with pa.input_stream(pa.BufferReader(zbytes), compression="zstd") as zin:
+                    raw_buf = zin.readall()
             raw_mv = memoryview(raw_buf)
             raw_size = len(raw_mv)
             prefix = zp.name[:-8]
