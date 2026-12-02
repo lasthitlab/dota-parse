@@ -47,7 +47,7 @@ from typing import Any
 from dotatables.vocab import ATTACK_ACTS, hero_key as _hero_key
 from dotaparse.lane import MID_CENTRE, ORDER, Frame, Vision, load, mid_towers
 from dotaparse import vocab
-from dotaparse.stepdata import KIND, STEP, VIEW, i16
+from dotaparse.stepdata import KIND, STEP, get_view, i16
 
 INC_WINDOW = 1.0    # s: the launches at a unit counted
 SHOT_WINDOW = 2.0   # s: a unit's last launch kept as its shot
@@ -457,9 +457,10 @@ class Demo:
             px, py = fl["x"][idx] - o[0], fl["y"][idx] - o[1]
             dA, dB = px * d[0] + py * d[1] - M[:, 0], px * l[0] + py * l[1] - M[:, 1]
             D = np.hypot(dA, dB)
-            keep = ~(D > VIEW)
-            for i in np.flatnonzero(np.abs(D - VIEW) < 1e-6).tolist():
-                keep[i] = not (math.hypot(float(dA[i]), float(dB[i])) > VIEW)
+            view_r = float(get_view())
+            keep = ~(D > view_r)
+            for i in np.flatnonzero(np.abs(D - view_r) < 1e-6).tolist():
+                keep[i] = not (math.hypot(float(dA[i]), float(dB[i])) > view_r)
             kept = np.flatnonzero(keep)
         kj, kc = jj[kept], idx[kept]
         ours = fl["team"][kc] == us

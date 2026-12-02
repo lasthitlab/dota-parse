@@ -24,6 +24,7 @@ relative to our hero, changes since the previous step) is derived at load time, 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -65,7 +66,13 @@ def i16(v: float) -> int:
     return max(-32768, min(32767, int(round(v))))
 
 
-VIEW = 1600  # the bot's view: lane creeps within this distance of our hero, of those the units our team's vision shows
+VIEW = int(os.environ.get("DOTAPARSE_VIEW", "3200"))  # v2 default 3200 (covers mid + river runes); override via DOTAPARSE_VIEW
+
+
+def get_view() -> int:
+    """Return active creep observation radius (reads DOTAPARSE_VIEW env override dynamically)."""
+    env = os.environ.get("DOTAPARSE_VIEW")
+    return int(env) if env else VIEW
 
 
 def step_rows(ep: int, orders: list[dict[str, Any]], n_steps: int, mask: bool = False,

@@ -27,10 +27,11 @@ class Recipe:
     """Builder settings."""
     until: str = "360"        # seconds of game read by datacheck and build
     chunk: int = 10           # games per built chunk
+    view: int = 3200          # creep observation radius (v2 default 3200; set 1600 for v1 parity)
 
     def env(self) -> dict[str, str]:
         """os.environ plus these settings."""
-        return {**os.environ, "DOTAPARSE_UNTIL": self.until}
+        return {**os.environ, "DOTAPARSE_UNTIL": self.until, "DOTAPARSE_VIEW": str(self.view)}
 
 
 def _check_one(args: tuple[Path, dict, float]) -> tuple[str, list[str]]:
@@ -107,6 +108,7 @@ def build_pack(d: Path, rel: str, recs: list, recipe: Recipe = Recipe(), workers
     w_count = _default_workers() if workers is None else max(1, int(workers))
     sub_dir = "shards" if fmt == "track" else "out"
 
+    os.environ["DOTAPARSE_VIEW"] = str(recipe.view)
     # Single-pass datacheck + build per chunk (reads and parses each JSONL file once).
     k_ = max(1, -(-len(recs) // recipe.chunk))
     tasks = [(k, d / sub_dir / f"c{k}", raw, recs[k::k_], recipe.until, fmt, f"{rel}/c{k}" if rel else f"c{k}") for k in range(k_)]

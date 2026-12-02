@@ -1116,7 +1116,15 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
             if st_ is not None and st_ < n:
                 a["K"].append((ep, st_, k_["ent"], int(k_["team"] == demo.us), 1 if k_["kent"] == demo.ours else 2 if k_["kent"] == demo.them else 0,
                                int(k_["kteam"] == k_["team"]), int(k_["inf"] == "dota_unknown")))
+        _our_m = u_ent == -1
+        if _our_m.any():
+            _ox, _oy = U["x"][_our_m], U["y"][_our_m]
+            _mid_frac = round(float(((_ox >= -1000) & (_ox <= 4000) & (np.abs(_oy) <= 900)).mean()), 4)
+            _max_perp = int(np.abs(_oy).max())
+        else:
+            _mid_frac, _max_perp = 0.0, 0
         ep_rec = {"ep": ep, "lane": x["id"], "match": x["match"], "steps": n,
+                  "mid_frac": _mid_frac, "max_perp": _max_perp,
                   **{k: x[k] for k in ("build", "frame", "pov", "hero", "them", "fold", "split", "true_start_s", "offset_s", "clock_basis") if k in x}}
         a["E"].append(ep_rec)
         a["ATT"] += attacks_mod.game_rows(ep, ep_rec, ab.att_lane, ab.att_pairs)

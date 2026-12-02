@@ -22,11 +22,13 @@ import argparse
 import functools
 import gzip
 import hashlib
+import io
 import json
 import math
 import os
 import shutil
 import subprocess
+import tarfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,7 +41,7 @@ import pyarrow.parquet as pq
 
 from dotatables import maps as dt_maps
 from dotatables.vocab import kv_set
-from dotaparse import vocab
+from dotaparse import stepdata, vocab
 
 BLOCK = 300
 LOSS = 300
@@ -62,7 +64,14 @@ OBS_TABLES = {
 }
 STREAMS = ("tk", "tn", "rs", "rl", "base", "mode", "ev", "d8")
 CNT = ("tracks", "runs", "rows", "events", "d8")
-EVENT_PARQUETS = ("items", "item_labels", "kills", "vecs", "attacks", "clicks", "orders", "swings", "mods_inst")
+TRAIN_PARQUETS = ("items", "item_labels", "kills", "vecs", "attacks", "orders", "swings")
+DEBUG_PARQUETS = ("clicks", "mods_inst")
+EVENT_PARQUETS = TRAIN_PARQUETS + DEBUG_PARQUETS
+STARTUP_META_NAMES = (
+    "meta.json", "labels_meta.json", "episodes.json", "blocks.npy", "fi.npy",
+    "u.cnt.npy", "g.cnt.npy", "m.cnt.npy", "a.cnt.npy", "h.cnt.npy",
+    "rune_codes_lane.npy", "rune_codes_world.npy", "items.parquet", "item_labels.parquet",
+)
 
 
 def _i16(v: np.ndarray, what: str) -> np.ndarray:
@@ -779,6 +788,7 @@ def write_store(
         "input": {
             "vocab": vocab.vocab_hash(),
             "layout_version": STORED_LAYOUT,
+            "view": stepdata.get_view(),
             "producer": producer(),
         },
         "T": BLOCK + 1,
@@ -940,18 +950,215 @@ def merge(out: str | Path, shards: Sequence[str | Path], workers: int = 16) -> d
     return meta
 
 
+def _write_tar_from_files(files: list[Path], dst_tar: Path) -> dict[str, list[int]]:
+    """Pack regular files into an uncompressed .tar and return {name: [offset_data, size]}."""
+    dst_tar.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(dst_tar, mode="w:") as tf:
+        for f in sorted(files, key=lambda p: p.name):
+            if f.is_file():
+                tf.add(f, arcname=f.name)
+    members: dict[str, list[int]] = {}
+    with tarfile.open(dst_tar, mode="r:") as tf:
+        for m in tf.getmembers():
+            if m.isfile():
+                nm = m.name[2:] if m.name.startswith("./") else m.name
+                members[nm] = [m.offset_data, m.size]
+    return members
+
+
+def _compress_file_zst(src_path: Path, dst_zst: Path, level: int = 6) -> str:
+    """Compress src_path -> dst_zst atomically (pyarrow Codec or zstd CLI) and return sha256 hex."""
+    dst_zst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst_zst.parent / f".{dst_zst.name}.tmp.{os.getpid()}"
+    try:
+        if shutil.which("zstd"):
+            subprocess.run(["zstd", "-q", "-T1", f"-{level}", str(src_path), "-o", str(tmp)], check=True)
+        else:
+            raw = src_path.read_bytes()
+            comp = pa.Codec("zstd", compression_level=level).compress(raw, asbytes=False)
+            tmp.write_bytes(memoryview(comp).tobytes())
+        h = hashlib.sha256()
+        with open(tmp, "rb") as f:
+            while chunk := f.read(8 * 1024 * 1024):
+                h.update(chunk)
+        os.replace(tmp, dst_zst)
+        return h.hexdigest()
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+
+
+def pack_store_to_zst(
+    src_dir: Path,
+    dst_zst: Path,
+    level: int = 6,
+    exclude_debug: bool = False,
+    debug_dst_zst: Path | None = None,
+) -> dict[str, Any]:
+    """Pack a Track Store directory directly into a HF-ready .tar.zst (optionally splitting debug parquets)."""
+    src_dir = Path(src_dir)
+    dst_zst = Path(dst_zst)
+    debug_names = {f"{nm}.parquet" for nm in DEBUG_PARQUETS}
+    all_files = sorted(f for f in src_dir.iterdir() if f.is_file() and not f.name.startswith("."))
+    main_files = [f for f in all_files if not (exclude_debug and f.name in debug_names)]
+    dbg_files = [f for f in all_files if f.name in debug_names]
+
+    pq_rows: dict[str, int] = {}
+    for nm in ("kills.parquet", "vecs.parquet", "attacks.parquet"):
+        p = src_dir / nm
+        if p.is_file() and p in main_files:
+            pq_rows[nm] = pq.read_metadata(p).num_rows
+
+    tmp_tar = dst_zst.parent / f".{dst_zst.name}.raw.tmp.{os.getpid()}"
+    try:
+        members = _write_tar_from_files(main_files, tmp_tar)
+        raw_size = tmp_tar.stat().st_size
+        sha256 = _compress_file_zst(tmp_tar, dst_zst, level=level)
+    finally:
+        if tmp_tar.exists():
+            tmp_tar.unlink()
+
+    if debug_dst_zst is not None and dbg_files:
+        tmp_dbg = debug_dst_zst.parent / f".{debug_dst_zst.name}.raw.tmp.{os.getpid()}"
+        try:
+            _write_tar_from_files(dbg_files, tmp_dbg)
+            _compress_file_zst(tmp_dbg, debug_dst_zst, level=level)
+        finally:
+            if tmp_dbg.exists():
+                tmp_dbg.unlink()
+
+    return {
+        "name": dst_zst.name,
+        "size": dst_zst.stat().st_size,
+        "raw_size": raw_size,
+        "sha256": sha256,
+        "members": members,
+        "parquet_rows": pq_rows,
+    }
+
+
+def finalize_zst_dir(
+    zst_dir: Path,
+    pack_metas: list[dict[str, Any]] | None = None,
+    level: int = 6,
+) -> dict[str, Any]:
+    """Build _tar_index.json, _meta.tar.zst startup sidecar, and dataset_manifest.json for a .tar.zst directory."""
+    zst_dir = Path(zst_dir)
+    zsts = sorted(p for p in zst_dir.iterdir() if p.is_file() and p.name.endswith(".tar.zst") and not p.name.startswith("_"))
+    if not zsts:
+        raise FileNotFoundError(f"no .tar.zst packs found in {zst_dir}")
+
+    meta_by_name = {m["name"]: m for m in (pack_metas or [])}
+    codec = pa.Codec("zstd")
+    idx_payload: dict[str, Any] = {}
+    manifest_packs: list[dict[str, Any]] = []
+    meta_buf = io.BytesIO()
+    first_meta: dict[str, Any] = {}
+
+    with tarfile.open(fileobj=meta_buf, mode="w:") as out_tf:
+        for zp in zsts:
+            zbytes = zp.read_bytes()
+            sha256 = meta_by_name[zp.name]["sha256"] if (zp.name in meta_by_name and "sha256" in meta_by_name[zp.name]) else hashlib.sha256(zbytes).hexdigest()
+            raw_hint = meta_by_name[zp.name].get("raw_size") if zp.name in meta_by_name else None
+            raw_buf = codec.decompress(zbytes, raw_hint, asbytes=False) if raw_hint else codec.decompress(zbytes, asbytes=False)
+            raw_mv = memoryview(raw_buf)
+            raw_size = len(raw_mv)
+            prefix = zp.name[:-8]
+            members: dict[str, list[int]] = {}
+            pq_rows: dict[str, int] = {}
+            with tarfile.open(fileobj=io.BytesIO(raw_mv), mode="r:") as in_tf:
+                for m in in_tf.getmembers():
+                    if not m.isfile():
+                        continue
+                    nm = m.name[2:] if m.name.startswith("./") else m.name
+                    members[nm] = [m.offset_data, m.size]
+                    if nm in STARTUP_META_NAMES:
+                        data = raw_mv[m.offset_data:m.offset_data + m.size].tobytes()
+                        ti = tarfile.TarInfo(name=f"{prefix}/{nm}")
+                        ti.size = len(data)
+                        out_tf.addfile(ti, io.BytesIO(data))
+                        if nm == "meta.json" and not first_meta:
+                            first_meta = json.loads(data.decode("utf-8"))
+                    if nm in ("kills.parquet", "vecs.parquet", "attacks.parquet"):
+                        pq_rows[nm] = pq.read_metadata(pa.BufferReader(raw_mv[m.offset_data:m.offset_data + m.size])).num_rows
+            idx_payload[zp.name] = {
+                "size": len(zbytes),
+                "raw_size": raw_size,
+                "members": members,
+                "parquet_rows": pq_rows,
+            }
+            manifest_packs.append({
+                "name": zp.name,
+                "size": len(zbytes),
+                "raw_size": raw_size,
+                "sha256": sha256,
+            })
+
+    tmp_idx = zst_dir / f"._tar_index.json.tmp.{os.getpid()}"
+    tmp_idx.write_text(json.dumps(idx_payload))
+    os.replace(tmp_idx, zst_dir / "_tar_index.json")
+
+    comp_meta = pa.Codec("zstd", compression_level=level).compress(meta_buf.getvalue(), asbytes=False)
+    tmp_m = zst_dir / f"._meta.tar.zst.tmp.{os.getpid()}"
+    tmp_m.write_bytes(memoryview(comp_meta).tobytes())
+    os.replace(tmp_m, zst_dir / "_meta.tar.zst")
+
+    manifest = {
+        "schema_version": 2,
+        "format": "track-delta-tar-zst",
+        "zstd_level": level,
+        "view": first_meta.get("input", {}).get("view", stepdata.get_view()),
+        "vocab_hash": first_meta.get("input", {}).get("vocab", vocab.vocab_hash()),
+        "producer": producer(),
+        "n_packs": len(manifest_packs),
+        "raw_bytes": sum(p["raw_size"] for p in manifest_packs),
+        "zst_bytes": sum(p["size"] for p in manifest_packs),
+        "meta_sidecar_bytes": (zst_dir / "_meta.tar.zst").stat().st_size,
+        "packs": manifest_packs,
+    }
+    tmp_mf = zst_dir / f".dataset_manifest.json.tmp.{os.getpid()}"
+    tmp_mf.write_text(json.dumps(manifest, indent=2))
+    os.replace(tmp_mf, zst_dir / "dataset_manifest.json")
+    return manifest
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="dotaparse.track", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    m = sub.add_parser("merge", help="merge Track Store shards into one Track Store")
+    m = sub.add_parser("merge", help="merge Track Store shards into one Track Store (dir or .tar.zst)")
     m.add_argument("--out", type=Path, required=True)
     m.add_argument("--workers", type=int, default=16)
+    m.add_argument("--out-zst", type=Path, help="pack merged store directly into this .tar.zst and remove temp dir")
+    m.add_argument("--debug-zst", type=Path, help="optional separate .tar.zst for debug parquets (clicks/orders/swings/mods_inst)")
+    m.add_argument("--exclude-debug", action="store_true", help="omit debug parquets from --out-zst")
+    m.add_argument("--level", type=int, default=6, help="zstd compression level (default: 6)")
     m.add_argument("shards", type=Path, nargs="+")
+    pz = sub.add_parser("pack-zst", help="pack an existing Track Store dir into .tar.zst")
+    pz.add_argument("src", type=Path)
+    pz.add_argument("dst_zst", type=Path)
+    pz.add_argument("--level", type=int, default=6)
+    pz.add_argument("--exclude-debug", action="store_true")
+    pz.add_argument("--debug-zst", type=Path)
+    fz = sub.add_parser("finalize-zst", help="build _tar_index.json, _meta.tar.zst, and dataset_manifest.json")
+    fz.add_argument("zst_dir", type=Path)
+    fz.add_argument("--level", type=int, default=6)
     inf = sub.add_parser("info", help="print Track Store summary")
     inf.add_argument("store", type=Path)
     args = ap.parse_args(argv)
     if args.cmd == "merge":
         merge(args.out, args.shards, workers=args.workers)
+        if args.out_zst is not None:
+            res = pack_store_to_zst(args.out, args.out_zst, level=args.level,
+                                    exclude_debug=args.exclude_debug, debug_dst_zst=args.debug_zst)
+            print(f"pack-zst: {res['raw_size']/1e6:.1f} MB -> {res['size']/1e6:.1f} MB ({res['raw_size']/max(1,res['size']):.2f}x) -> {args.out_zst}")
+    elif args.cmd == "pack-zst":
+        res = pack_store_to_zst(args.src, args.dst_zst, level=args.level,
+                                exclude_debug=args.exclude_debug, debug_dst_zst=args.debug_zst)
+        print(f"pack-zst: {res['raw_size']/1e6:.1f} MB -> {res['size']/1e6:.1f} MB ({res['raw_size']/max(1,res['size']):.2f}x) -> {args.dst_zst}")
+    elif args.cmd == "finalize-zst":
+        mf = finalize_zst_dir(args.zst_dir, level=args.level)
+        print(f"finalize-zst: {mf['n_packs']} packs, {mf['raw_bytes']/1024**3:.2f} GiB -> {mf['zst_bytes']/1024**3:.2f} GiB, _meta={mf['meta_sidecar_bytes']/1e6:.1f} MB")
     elif args.cmd == "info":
         meta = json.loads((args.store / "meta.json").read_text())
         print(json.dumps({k: v for k, v in meta.items() if k not in ("dirs", "ep_meta")}, indent=2))
