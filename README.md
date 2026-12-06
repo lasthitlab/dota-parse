@@ -83,10 +83,13 @@ selected automatically from each replay's server build number:
 | Patch | Server builds | KV set | Map (`dota.vpk` sha256) |
 |---|---|---|---|
 | 7.42 | 6980–6993 | A (`6987`) | `7fc24ff13fcbe684` |
-| 7.42a | 6995–6997 | B (`6997`) | `7fc24ff13fcbe684` |
+| 7.42a | 6995–6999 | B (`6997`) | `7fc24ff13fcbe684` |
+| 7.42a (Dark Carnival) | 7001–7005 | C (`7010`) | `7fc24ff13fcbe684` |
+| 7.42a (Dark Carnival) | 7006–7010 | C (`7010`) | `bb596a9cfe0ccd13` |
 
-Both 7.42 and 7.42a share the same `dota.vpk` map archive. Custom map overrides (`$DOTAPARSE_FOW`, `$DOTAPARSE_GROUND`)
-are documented in [docs/inputs.md](docs/inputs.md).
+Builds 6980–6999 and 7001–7005 share the 2394-tree map (`7fc24ff13fcbe684`), while 7006–7010 use `bb596a9cfe0ccd13` (2396 trees). Custom map overrides (`$DOTAPARSE_FOW`, `$DOTAPARSE_GROUND`)
+are documented in [docs/inputs.md](docs/inputs.md). For adding support for a new Dota 2 patch or server build, see
+[docs/updating-builds.md](docs/updating-builds.md).
 
 ## 5. Quick Start
 
@@ -110,6 +113,7 @@ uv run python scripts/build_pack.py mypack.parse.tar mypack.json out
 - [docs/raw-format.md](docs/raw-format.md): raw JSONL schema and parser protocol.
 - [docs/built-tables.md](docs/built-tables.md): output Parquet table schemas.
 - [docs/inputs.md](docs/inputs.md): map inputs and custom overrides.
+- [docs/updating-builds.md](docs/updating-builds.md): guideline for updating to a new Dota 2 patch / server build.
 - [docs/rune-sight.md](docs/rune-sight.md): power-rune spot fog-of-war model.
 - [docs/attacks.md](docs/attacks.md) & [docs/vector-casts.md](docs/vector-casts.md): attack and vector-cast labels.
 

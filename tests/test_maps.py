@@ -10,12 +10,15 @@ from dotaparse import maps, obs
 
 def test_map_by_build(monkeypatch):
     monkeypatch.delenv("DOTAPARSE_FOW", raising=False); monkeypatch.delenv("DOTAPARSE_GROUND", raising=False)
-    assert {maps.map_id(b) for b in (6980, 6984, 6986, 6987, 6992, 6993, 6995, 6997)} == {"7fc24ff13fcbe684"}
-    for b in (6957, 6979, 6994, 6998):
+    assert {maps.map_id(b) for b in (6980, 6984, 6986, 6987, 6992, 6993, 6995, 6997, 6999, 7001, 7005)} == {"7fc24ff13fcbe684"}
+    assert {maps.map_id(b) for b in (7006, 7008, 7010)} == {"bb596a9cfe0ccd13"}
+    for b in (6957, 6979, 6994, 7000, 7011):
         with pytest.raises(ValueError):
             maps.map_id(b)
     assert maps.fow_file(6992).endswith("maps/7fc24ff13fcbe684/fow.bin.gz")
     assert maps.ground_file(6997).endswith("maps/7fc24ff13fcbe684/ground.json.gz")
+    assert maps.fow_file(7010).endswith("maps/bb596a9cfe0ccd13/fow.bin.gz")
+    assert maps.ground_file(7006).endswith("maps/bb596a9cfe0ccd13/ground.json.gz")
     with pytest.raises(RuntimeError):
         maps.ground_file(None)
     monkeypatch.setenv("DOTAPARSE_FOW", "/x/fow.bin"); monkeypatch.setenv("DOTAPARSE_GROUND", "/x/g.json")

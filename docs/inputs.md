@@ -6,14 +6,15 @@ repository ships them for the maps of the supported builds:
 
 | builds | directory | files |
 |---|---|---|
-| 6980-6993, 6995-6997 (the 7.42 map: one `dota.vpk` for 6987 and 6997, sha256 `7fc24ff13fcbe684...`; 6980-6986 by replay evidence, [map-extract.md](map-extract.md#7-the-shipped-map-data)) | `maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
+| 6980-6993, 6995-6999, 7001-7005 (the 7.42 2394-tree map: `dota.vpk` sha256 `7fc24ff13fcbe684...`; 6980-6986 and 7001-7005 by replay tree-bit evidence) | `maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
+| 7006-7010 (the 7.42a Dark Carnival 2396-tree map: `dota.vpk` sha256 `bb596a9cfe0ccd13...`, bit 348+ shifted) | `maps/bb596a9cfe0ccd13/` | `fow.bin.gz`, `ground.json.gz`, `meta.json` |
 
 `dotaparse.maps` picks the directory by the game build, the way `dotaparse.vocab.kv_set` picks a KV set: the parser
 by the build in each replay's header (`scripts/parse.py`; `dotaparse.parse.Parser(build=...)`), the build by each
 manifest record's `build`. `$DOTAPARSE_FOW` and `$DOTAPARSE_GROUND`, when set, override the shipped files for every
 build. The data must match the map of the game version the replays were recorded on: data of another map version
 gives wrong rune sight or wrong ground inputs without any error. A build no shipped map covers raises `ValueError`
-unless both variables are set.
+unless both variables are set. See [updating-builds.md](updating-builds.md) for how to add a new Dota 2 build.
 
 Everything else the builder reads comes from dotabc (section 3).
 
@@ -115,7 +116,7 @@ These come with the dependencies; you do not supply them.
 The dotabc commit is pinned in `pyproject.toml`.
 
 Each game uses the tables of its own build's KV set (`dotaparse.vocab.kv_set`, the same rule as `meta.json`
-`ep_meta`): set A, builds 6980-6993, reads `tables/builds/6987`; set B, builds 6995-6997, reads `tables/builds/6997`.
+`ep_meta`): set A, builds 6980-6993, reads `tables/builds/6987`; set B, builds 6995-6999, reads `tables/builds/6997`; set C, builds 7001-7010, reads `tables/builds/7010`.
 The build reads the game's build from its manifest record (`build`) and raises without one. dotabc's
 `tables/SOURCES.md` names the GameTracking-Dota2 commit each of those tables was generated from.
 
