@@ -18,7 +18,7 @@ dependencies = [
 test = ["pytest"]
 
 [tool.uv.sources]
-dotatables = { git = "https://github.com/lasthitlab/dota-tables", rev = "3656098206d5397c4ffd69a27ed97c7d72d94c23" }
+dotatables = { git = "https://github.com/lasthitlab/dota-tables", rev = "03737e75d6705dddbf3da5c1799b9ca1ab9f8230" }
 
 [build-system]
 requires = ["hatchling"]
