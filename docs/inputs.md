@@ -8,7 +8,7 @@ of the supported builds:
 | builds | directory | files |
 |---|---|---|
 | 6980-6993, 6995-6999, 7001-7005 (the 7.42 2394-tree map: `dota.vpk` sha256 `7fc24ff13fcbe684...`; 6980-6986 and 7001-7005 by replay tree-bit evidence) | `dotatables/maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
-| 7006-7010 (the 7.42a Dark Carnival 2396-tree map: `dota.vpk` sha256 `bb596a9cfe0ccd13...`, bit 348+ shifted) | `dotatables/maps/bb596a9cfe0ccd13/` | `fow.bin.gz`, `ground.json.gz`, `meta.json` |
+| 7006-7011 (the 7.42a Dark Carnival 2396-tree map: `dota.vpk` sha256 `bb596a9cfe0ccd13...`, bit 348+ shifted) | `dotatables/maps/bb596a9cfe0ccd13/` | `fow.bin.gz`, `ground.json.gz`, `meta.json` |
 
 `dotaparse.maps` picks the directory by the game build, the way `dotaparse.vocab.kv_set` picks a KV set: the parser
 by the build in each replay's header (`scripts/parse.py`; `dotaparse.parse.Parser(build=...)`), the build by each
@@ -117,7 +117,7 @@ These come with the dependencies; you do not supply them.
 The dota-tables commit is pinned in `pyproject.toml`.
 
 Each game uses the tables of its own build's KV set (`dotaparse.vocab.kv_set`, the same rule as `meta.json`
-`ep_meta`): set A, builds 6980-6993, reads `tables/builds/6987`; set B, builds 6995-6999, reads `tables/builds/6997`; set C, builds 7001-7010, reads `tables/builds/7010`.
+`ep_meta`): set A, builds 6980-6993, reads `tables/builds/6987`; set B, builds 6995-6999, reads `tables/builds/6997`; set C, builds 7001-7011, reads `tables/builds/7010`.
 The build reads the game's build from its manifest record (`build`) and raises without one. dota-tables'
 `dotatables/tables/SOURCES.md` names the GameTracking-Dota2 commit each of those tables was generated from.
 

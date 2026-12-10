@@ -85,9 +85,9 @@ selected automatically from each replay's server build number:
 | 7.42 | 6980–6993 | A (`6987`) | `7fc24ff13fcbe684` |
 | 7.42a | 6995–6999 | B (`6997`) | `7fc24ff13fcbe684` |
 | 7.42a (Dark Carnival) | 7001–7005 | C (`7010`) | `7fc24ff13fcbe684` |
-| 7.42a (Dark Carnival) | 7006–7010 | C (`7010`) | `bb596a9cfe0ccd13` |
+| 7.42a (Dark Carnival) | 7006–7011 | C (`7010`) | `bb596a9cfe0ccd13` |
 
-Builds 6980–6999 and 7001–7005 share the 2394-tree map (`7fc24ff13fcbe684`), while 7006–7010 use `bb596a9cfe0ccd13` (2396 trees). Custom map overrides (`$DOTAPARSE_FOW`, `$DOTAPARSE_GROUND`)
+Builds 6980–6999 and 7001–7005 share the 2394-tree map (`7fc24ff13fcbe684`), while 7006–7011 use `bb596a9cfe0ccd13` (2396 trees). Custom map overrides (`$DOTAPARSE_FOW`, `$DOTAPARSE_GROUND`)
 are documented in [docs/inputs.md](docs/inputs.md). For adding support for a new Dota 2 patch or server build, see
 [docs/updating-builds.md](docs/updating-builds.md).
 

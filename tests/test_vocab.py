@@ -17,7 +17,7 @@ def test_kv_set_and_attack_tables():
     assert [vocab.kv_set(b) for b in (6980, 6987, 6993, 6995, 6997, 6999, 7001, 7005, 7010)] == [
         "A", "A", "A", "B", "B", "B", "C", "C", "C",
     ]
-    for b in (6979, 6994, 7000, 7011):
+    for b in (6979, 6994, 7000, 7012):
         try:
             vocab.kv_set(b)
         except ValueError:
