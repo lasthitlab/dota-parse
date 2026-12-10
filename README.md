@@ -130,3 +130,21 @@ parsing Dota 2 Source 2 replays fast and reliable.
 MIT License ([LICENSE](LICENSE)). Third-party notices are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Dota 2 is a trademark of Valve Corporation. This project is not affiliated with or endorsed by Valve.
+
+## 9. Citation
+
+dota-parse builds the [MidDuel](https://huggingface.co/datasets/lasthitlab/MidDuel) dataset. If you use it, please cite:
+
+```bibtex
+@misc{lasthitlab2026midduel,
+      title={MidDuel: A Dataset of Dota 2 Mid-Lane Play for Behaviour Cloning},
+      author={lasthitlab},
+      year={2026},
+      publisher={Hugging Face},
+      howpublished={\url{https://huggingface.co/datasets/lasthitlab/MidDuel}},
+}
+```
+
+## 10. Contact
+
+Questions and bug reports: open an issue, or email [lasthitlab@proton.me](mailto:lasthitlab@proton.me).

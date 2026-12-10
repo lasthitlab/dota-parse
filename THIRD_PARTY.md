@@ -18,5 +18,6 @@
 | numpy | BSD-3-Clause |
 | pyarrow | Apache-2.0 |
 | orjson | Apache-2.0 or MIT |
+| zstandard (python-zstandard) | BSD-3-Clause |
 
 Dota 2 is a trademark of Valve Corporation. This project is not affiliated with or endorsed by Valve.

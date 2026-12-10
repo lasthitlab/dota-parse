@@ -1,8 +1,7 @@
 # Vector-cast labels
 
 A vector-targeted ability (behaviour `DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING`) is cast with two points: where the
-effect starts, and a second point that sets its direction. Among the five heroes of the published data the only such
-ability is Void Spirit's Aether Remnant. The cast click (order type 5, cast at a point) carries only the start. The
+effect starts, and a second point that sets its direction (for example Void Spirit's Aether Remnant). The cast click (order type 5, cast at a point) carries only the start. The
 second point travels in a separate order. `vecs.parquet` pairs the two, so the direction can be labelled.
 
 Contents
