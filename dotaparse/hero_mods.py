@@ -318,7 +318,6 @@ class Instances:
         if segs is None:
             segs = self.seg[ent]
         t_hi = t + 1e-4
-        t_lo = t - 1e-4
         t_off = t + self.offset
         for g in segs:
             if g[0] > t_hi:

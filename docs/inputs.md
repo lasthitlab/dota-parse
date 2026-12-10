@@ -1,13 +1,14 @@
 # Required inputs
 
-Two inputs describe the game's map: the fog-of-war map file and the ground-height grid. `scripts/map_extract.py`
-extracts both from the game's map archive, `game/dota/maps/dota.vpk` ([map-extract.md](map-extract.md)), and this
-repository ships them for the maps of the supported builds:
+Two inputs describe the game's map: the fog-of-war map file and the ground-height grid. `scripts/map_extract.py` of
+[dota-tables](https://github.com/lasthitlab/dota-tables) extracts both from the game's map archive, `game/dota/maps/dota.vpk`
+([map-extract.md](https://github.com/lasthitlab/dota-tables/blob/main/docs/map-extract.md)), and dota-tables ships them, under `dotatables/`, for the maps
+of the supported builds:
 
 | builds | directory | files |
 |---|---|---|
-| 6980-6993, 6995-6999, 7001-7005 (the 7.42 2394-tree map: `dota.vpk` sha256 `7fc24ff13fcbe684...`; 6980-6986 and 7001-7005 by replay tree-bit evidence) | `maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
-| 7006-7010 (the 7.42a Dark Carnival 2396-tree map: `dota.vpk` sha256 `bb596a9cfe0ccd13...`, bit 348+ shifted) | `maps/bb596a9cfe0ccd13/` | `fow.bin.gz`, `ground.json.gz`, `meta.json` |
+| 6980-6993, 6995-6999, 7001-7005 (the 7.42 2394-tree map: `dota.vpk` sha256 `7fc24ff13fcbe684...`; 6980-6986 and 7001-7005 by replay tree-bit evidence) | `dotatables/maps/7fc24ff13fcbe684/` | `fow.bin.gz` (the packed fog map file, gzip), `ground.json.gz` (the ground grid, gzip), `meta.json` (the extraction's record) |
+| 7006-7010 (the 7.42a Dark Carnival 2396-tree map: `dota.vpk` sha256 `bb596a9cfe0ccd13...`, bit 348+ shifted) | `dotatables/maps/bb596a9cfe0ccd13/` | `fow.bin.gz`, `ground.json.gz`, `meta.json` |
 
 `dotaparse.maps` picks the directory by the game build, the way `dotaparse.vocab.kv_set` picks a KV set: the parser
 by the build in each replay's header (`scripts/parse.py`; `dotaparse.parse.Parser(build=...)`), the build by each
@@ -29,10 +30,10 @@ Contents
 ## 1. The fog-of-war map file
 
 The parser's rune-sight model ([rune-sight.md](rune-sight.md)) needs the map's vision grid and its rune spawners. They come as three map files
-(`scripts/map_extract.py`'s output), which `scripts/fow_pack.py` packs into one file:
+(dota-tables' `scripts/map_extract.py` output), which its `scripts/fow_pack.py` packs into one file:
 
 ```bash
-python scripts/fow_pack.py TABLES_DIR OUT.bin
+python scripts/fow_pack.py TABLES_DIR OUT.bin         # in a dota-tables checkout
 gzip -n -9 OUT.bin                                  # optional: the parser reads OUT.bin.gz as well
 ```
 
@@ -92,7 +93,7 @@ ground-ring inputs: `ground.parquet` `g0..g31` in the lane frame and, in the who
   the grid reads the edge, so the grid must cover everywhere the POV heroes go. Heights are clipped to the int16 range.
 - **The shipped grid** covers the whole map: origin -9472, step 64, 296 x 296 points (the fog grid's cell corners),
   each sampled from the map's height cache `maps/dota.vhcg`
-  ([map-extract.md](map-extract.md#3-the-grid-the-collision-surface-and-the-height-cache)). Near the grid's edge,
+  ([map-extract.md](https://github.com/lasthitlab/dota-tables/blob/main/docs/map-extract.md#3-the-grid-the-collision-surface-and-the-height-cache)). Near the grid's edge,
   where the map has no ground, it holds -16384.
 - **Checks.** `dotaparse.obs.ground_grid` reads each file once per process. It raises `ValueError` when `rows` is not
   `cells` rows of `cells` values each.

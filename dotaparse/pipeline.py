@@ -34,11 +34,6 @@ class Recipe:
         return {**os.environ, "DOTAPARSE_UNTIL": self.until, "DOTAPARSE_VIEW": str(self.view)}
 
 
-def _check_one(args: tuple[Path, dict, float]) -> tuple[str, list[str]]:
-    raw, g, until = args
-    r = datacheck.game(raw, g["id"], g["pair"], until, g["build"])
-    return str(g["id"]), r["fail"]
-
 
 def _build_one(args: tuple[int, Path, Path, list[dict], str, str, str]) -> tuple[int, list[str], dict]:
     k, out_k, raw, ch, until, fmt, rel_prefix = args

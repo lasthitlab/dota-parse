@@ -98,11 +98,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
 
-try:  # orjson parses the sidecar lines much faster than the stdlib and gives the same values
-    from orjson import loads as _loads
-except ImportError:  # pragma: no cover
-    from json import loads as _loads
-
 from dotatables.vocab import ATTACK_ACTS, BEH, beh_bits, hero_key
 
 NSPOT = 2
@@ -119,7 +114,6 @@ AB_ID = {n: i + 1 for i, n in enumerate(ABILITIES)}
 CAST_TYPES = (5, 6, 7, 8, 9, 20)
 NSLOT = 6
 ABIL_COLS = ("ep", "step", "who", "slot", "ab", "lvl", "ph", "cd", "mc", "ok", "ch", "hd", "ac", "tg", "au")
-MOD_COLS = ("ep", "step", "ent", "mod", "rem", "st")
 CAST_COLS = ("ep", "step", "dt", "ty", "slot", "ab", "item", "tgt", "px", "py", "beh", "iid")
 # the label sources (steps.parquet rk tc nu seq, casts.parquet tc seq nu temp tpx tpy, clicks.parquet): rk is the raw
 # order type (1-40) of the click a label came from, or one of these for a label that is not the click as given
@@ -190,11 +184,6 @@ def click_rows(ep: int, hero: int, clicks: list[tuple[dict, int]], start: float,
     return rows
 
 
-LABEL_FIELDS = (("ep", "int32"), ("step", "int16"), ("cid", "int32"), ("t", "float32"), ("ty", "uint8"), ("fate", "uint8"),
-                ("chosen", "uint8"), ("cast", "uint8"), ("type", "uint8"), ("tgt", "int16"), ("px", "int16"), ("py", "int16"),
-                ("wpx", "int16"), ("wpy", "int16"), ("lm", "uint8"), ("rk", "uint8"), ("tc", "uint8"), ("nu", "uint8"),
-                ("seq", "uint8"), ("slot", "int16"), ("ab", "int16"), ("item", "uint8"), ("iid", "int16"), ("islot", "int8"),
-                ("ctgt", "int16"), ("cpx", "int16"), ("cpy", "int16"), ("cwx", "int16"), ("cwy", "int16"), ("beh", "int16"))
 _NO_CAST = (-1, 0, 0, 0, -1, -9, 0, 0, 0, 0, 0)  # labels_all's cast columns of a click that is not a cast
 
 
@@ -221,83 +210,6 @@ def cast_cols(o: dict, ab: "Abil", ours: int, them: int, item_names: dict, ids: 
     return (slot, AB_ID.get(name, 0), int(hit is None), obs.i16(tgt), obs.i16(px), obs.i16(py), beh(name, ab.kvs), iid, obs.i16(wpx), obs.i16(wpy), name)
 
 
-def _clean_rewrite(o: dict, rules) -> dict:
-    """clean_labels.clean's per-click rewrites (stophold, amove's move, mask's move_to) with build's rk codes, for a
-    click its rep rule dropped: the label it would have given as its step's only click."""
-    o = {**o, "lm": 0}
-    if "stophold" in rules and o["order"] == "stop":
-        o["order"] = "hold"
-    if "amove" in rules and o["ty"] == 3:  # (to the click's own point: a dropped repeat has no swing of its own)
-        o["order"] = "move"; o["amove"] = True
-    if "mask" in rules and o["ty"] == 2 and o["order"] == "move_to":
-        o["lm"] = 1
-    if o["ty"] == 21 and o["order"] == "hold":
-        o["rk"] = RK["stop_hold"]
-    elif o.get("amove"):
-        o["rk"] = RK["amove_move"]
-    return o
-
-
-def _single(ep: int, o: dict) -> tuple:
-    """The step_rows label of o as its step's only click: (type, tgt, px, py, wpx, wpy, lm, rk, tc, nu, seq).
-
-    Past the episode's end too (fate outside); type 0 (tgt -1, points 0) for an order step_rows gives no label.
-    """
-    r = list(stepdata.step_rows(ep, [o], 1 << 20, True, src=True))
-    if not r:
-        return (0, -1, 0, 0, 0, 0, int(o.get("lm", 0)), o.get("rk", 0), o.get("tc", 0), o.get("nu", 0), o.get("seq", 0))
-    w = list(stepdata.step_rows(ep, [{**o, "pos": o["wpos"]} if "wpos" in o else o], 1 << 20))
-    r = r[0]
-    return (r[2], r[3], r[4], r[5], w[0][4], w[0][5]) + r[7:]
-
-
-def label_rows(ep: int, n: int, od: list[dict], base: dict, ck: list[tuple], start: float, cast_of, held: dict, rules) -> list[tuple]:
-    """labels_all.parquet rows of one episode: every hero click with the label it resolves to, plus the inserted labels.
-
-    Args:
-        ep: the episode index.
-        n: the episode's step count.
-        od: the label path's final orders (what step_rows reads for steps.parquet), inserted attacks included.
-        base: cid -> the click dict after its label source fields and rune relabelling, before any drop (copies).
-        ck: the episode's click_rows (index = cid), with their fates.
-        start: the episode's stored start (s).
-        cast_of: o -> cast_cols(o, ...) of the episode.
-        held: our hero's item entity -> [(t0, t1, inventory slot)].
-        rules: the active cleaning rules.
-
-    Returns:
-        LABEL_FIELDS tuples sorted by (step, t, cid) (inserted labels: cid -1, after the clicks of equal time).
-    """
-    fw: dict = {}  # the final orders' fates by position: which order is each step's label
-    list(stepdata.step_rows(ep, [{**o, "cid": k} for k, o in enumerate(od)], n, fate=fw))
-    final = {o["cid"]: (k, o) for k, o in enumerate(od) if "cid" in o and "ins" not in o}
-    rows = []
-
-    def row(cid, t, ty, fate, chosen, o, cast):
-        step = int(round(o["dt"] / obs.STEP)) if o is not None else -1
-        lab = _single(ep, o) if o is not None else (0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        cc = _NO_CAST
-        if o is not None and o["ty"] in CAST_TYPES:
-            c = cast_of(o)
-            isl = next((s for t0, t1, s in held.get(o["ab"], ()) if t0 <= o["t_click"] < t1), -1) if c[2] else -1
-            cc = (c[0], c[1], c[2], c[7], isl, c[3], c[4], c[5], c[8], c[9], c[6])
-        rows.append((ep, step, cid, t, ty, fate, chosen, cast, *lab[:6], lab[6], lab[7], lab[8], min(255, lab[9]), min(255, lab[10]), *cc))
-
-    for cid, r in enumerate(ck):
-        fate = r[12]
-        k, o = final.get(cid, (None, None))
-        if o is None:
-            o = base.get(cid)
-            if o is not None and fate == stepdata.FATE["clean_rep"]:
-                o = _clean_rewrite(o, rules)
-        chosen = int(k is not None and fw.get(k) == stepdata.FATE["label"])
-        cast = int(k is not None and o["ty"] in CAST_TYPES and int(round(o["dt"] / obs.STEP)) < n)
-        row(cid, r[2], r[5], fate, chosen, o, cast)
-    for k, o in enumerate(od):
-        if "ins" in o:
-            row(-1, o["t_click"] - start, o["ty"], stepdata.FATE["inserted"], int(fw.get(k) == stepdata.FATE["label"]), o, 0)
-    rows.sort(key=lambda r: (r[1], r[3], r[2] if r[2] >= 0 else 1 << 30))
-    return rows
 
 
 def rune_alive(runes, ent: int, t: float) -> bool:
@@ -600,30 +512,6 @@ def windup_repeat(ab: Abil, hero: int, o: dict) -> bool:
     return ls[i]["t"] < o["t_click"] - 0.5 / 30
 
 
-def attack_repeats(od: list[dict], pause: float = 0.5) -> list[bool]:
-    """Which of a window's clicks repeat an attack.
-
-    An attack on the same target (target, target_ent) as the last kept order, itself an attack, within `pause` s of that
-    run's latest click belongs to that run and gives no label.
-
-    Args:
-        od: the clicks, sorted by dt.
-        pause: the longest gap (s) within a run.
-
-    Returns:
-        One flag per click, True for a repeat.
-    """
-    out, last, t_last = [], None, None
-    for o in od:
-        rep = (last is not None and o["order"] == "attack" and last["order"] == "attack" and o["dt"] - t_last <= pause
-               and (o.get("target"), o.get("target_ent")) == (last.get("target"), last.get("target_ent")))
-        out.append(rep)
-        if rep:
-            t_last = o["dt"]
-        else:
-            last, t_last = o, o["dt"]
-    return out
-
 
 class Vitals:
     """One game's Items 'r' lines: each hero's max mana and health / mana regen over time.
@@ -900,7 +788,6 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
     asch = pa.schema([pa.field(c, pa.int32() if c == "ep" else pa.int16()) for c in ABIL_COLS])
     csch = pa.schema([pa.field(c, pa.float32() if c == "dt" else pa.int32() if c == "ep" else pa.int16()) for c in CAST_COLS])
     us_ = pa.schema(list(us_) + [pa.field("rngb", pa.int16()), pa.field("hlvl", pa.uint8()), pa.field("bdp", pa.uint8())])
-    msch = pa.schema([pa.field("ep", pa.int32())] + [pa.field(c, pa.int16()) for c in MOD_COLS[1:]])
     ids = load_ids(); mod_ids, own_only = hero_mods.vocab()
     UCOLS0 = tuple(ucols)  # the unit columns Demo.episode returns
     ucols = ucols + ("rngb", "hlvl", "bdp")  # range bonus, a hero's level, a tower's backdoor protection
@@ -1052,7 +939,6 @@ def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, st
         a["U"].append({c: U[c] for c in UCOLS0 + ("rngb", "hlvl", "bdp")}); a["nU"] += NU; a["G"].append(grounds)
         od = demo.orders(x["start"], sec, orders, True)
         vector_pairs(od)  # for vecs.parquet, before the filters drop, copy or relabel clicks (the 30s are no label anyway)
-        fates: dict = {}  # cid -> stepdata.FATE code
         for o in od:  # each click's source fields; a rune pickup becomes an attack on its spot's row
             o["rk"], o["tc"] = o["ty"], _tc(o["t_click"], x["start"], o["dt"])
             if o["ty"] == 4 and rune_alive(ab.runes, o["otgt"], o["t_click"]):

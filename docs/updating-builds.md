@@ -70,7 +70,7 @@ All per-build tables, vocabularies, and shipped map files live in
    python scripts/update_tables.py --build <BUILD>
    ```
    This writes `dotatables/tables/builds/<BUILD>/` (`abilities.json`, `units.json`, `items.json`, `cast_points.json`,
-   `game.json`). Update `tests/fixtures/npc_md5.json` if `update_tables.py` / `tests/test_tables.py` checks it.
+   `game.json`). Update dota-tables' `tests/fixtures/npc_md5.json` if its `tests/test_tables.py` checks it.
 4. Register the new KV set (e.g. `"C"`) in `dotatables/vocab.py`:
    - Add `("C", <LO>, <HI>)` to `KVS`.
    - Add `"C": "<BUILD>"` to `KV_BUILD`.
@@ -91,7 +91,7 @@ All per-build tables, vocabularies, and shipped map files live in
 ### 2.3 Map (`dota.vpk`) changed
 
 1. Compute `<vpk_id>` (the first 16 hex digits of `sha256sum game/dota/maps/dota.vpk`).
-2. Follow `dota-tables/docs/map-extract.md` using `scripts/map_extract.py` and `scripts/fow_pack.py` to generate:
+2. Follow `dota-tables/docs/map-extract.md` using its `scripts/map_extract.py` and `scripts/fow_pack.py` to generate:
    - `dotatables/maps/<vpk_id>/fow.bin.gz`
    - `dotatables/maps/<vpk_id>/ground.json.gz`
    - `dotatables/maps/<vpk_id>/meta.json`

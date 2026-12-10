@@ -614,18 +614,6 @@ class Demo:
                  **{c: ST[:, j] for j, c in enumerate(STAT_COLS)}, "_ent": E, "_t": FT}
         return units, grounds, n
 
-    def _stats_memo(self, ent: int, kind: int, t: float) -> tuple[int, ...]:
-        """stats(ent, kind, t), memoised by what it reads: the unit's stat line and (a hero) its last attack's rate line."""
-        if kind == TOWER:
-            return self.tower_stats[self.tower_tiers[ent][1]]["stats"]
-        i = bisect.bisect_right(self.stat_t.get(ent, []), t + 1e-3) - 1
-        j = bisect.bisect_right(self.anim_t.get(ent, []), t + 1e-3) - 1 if kind <= 1 else -2
-        memo = self.__dict__.setdefault("_stats_memo_d", {})
-        key = (ent, kind, i, j)
-        v = memo.get(key)
-        if v is None:
-            v = memo[key] = tuple(self.stats(ent, kind, t))
-        return v
 
     def facing(self, yaw: float) -> tuple[int, int]:
         """A yaw (degrees, world) as a facing in the lane frame: (along, across) x 100, each clipped to [-100, 100]."""
