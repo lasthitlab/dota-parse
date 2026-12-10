@@ -42,7 +42,7 @@ A row is written for each kept cast click that meets all of these:
 
 - it is a cast at a point (type 5);
 - its ability is one of our hero's, identified through the abilities sidecar;
-- the ability has the vector-targeting behaviour bit (256 in `casts.parquet` `beh`);
+- the ability has the vector-targeting behaviour bit (256 in `orders.parquet` `beh`);
 - it has a paired vector order.
 
 "Kept" means the click survived the wind-up repeat filter: a repeat click during the ability's wind-up gives neither a
@@ -51,9 +51,9 @@ A row is written for each kept cast click that meets all of these:
 | column | dtype | meaning |
 |---|---|---|
 | `ep` | int32 | Episode |
-| `step` | int16 | The cast's step, as in its `casts.parquet` row |
+| `step` | int16 | The cast's step, as in its `orders.parquet` row |
 | `slot` | int16 | Our ability slot |
-| `ab` | int16 | Ability id (dotabc's ability vocabulary + 1) |
+| `ab` | int16 | Ability id (the ability vocabulary of dota-tables + 1) |
 | `px py` | int16 | The start point (the cast click's position), lane frame |
 | `vx vy` | int16 | The second point (the type-30 order's position), lane frame |
 | `wpx wpy wvx wvy` | int16 | The same two points, world axes (whole-game build) |
@@ -64,7 +64,7 @@ merge).
 ## 4. Unpaired casts
 
 A vector cast with no type-30 order within 0.25 s before it gets no `vecs` row. The cast itself is unaffected: it
-keeps its `casts.parquet` row and its step label. The build counts these casts and prints them in its summary line:
+keeps its `orders.parquet` row. The build counts these casts and prints them in its summary line:
 `vector casts N (M without a vector order: no vecs row)`.
 
 ## 5. How dotabc reads them

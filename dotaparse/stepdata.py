@@ -1,54 +1,42 @@
-"""The base layout of the step tables, the label rule, and reading the tables back.
+"""The base layout of the unit and ground tables, and the codes clicks.parquet uses.
 
-dotaparse.build writes a dataset as a directory of parquet files (zstd, small integer columns), one episode being one
-window of one hero's game sampled every STEP seconds. This module defines the columns every dataset shares (build adds
-its own after them: dotaparse.obs.EXTRA_COLS and STAT_COLS on units, the world-frame columns, a label mask), the rule
-that turns cleaned orders into step labels (step_rows), and read(), which loads a directory back.
+dotaparse.build writes an episode's tables as parquet files (zstd, small integer columns), one episode being one
+window of one hero's game sampled every STEP seconds. This module defines the base columns (build adds its own after
+them: dotaparse.obs.EXTRA_COLS and STAT_COLS on units, the world-frame columns) and the observation radius.
 
   units.parquet   a row per unit per step: ep (episode index), step, ent (entity index; -1 our hero, -2 their hero),
                   kind (0 our hero, 1 their hero, 2 melee, 3 ranged, 4 siege creep; build adds 5 tower and 6 rune
                   spot), side (0 us, 1 them), x y z (lane frame, world units: +x toward their tower, +y to the left;
-                  z the height), hp (health fraction x 255), health (raw health, creeps and towers only), seen (a hero: visible to the other team; other rows 1), fx fy (facing in the lane frame x 100)
-  steps.parquet   a row per step that has a label (the rest are no-ops): ep, step, type (1 move, 2 attack, 3 hold,
-                  4 cast, 5 stop; move_to and attack_move count as move), tgt (an attack's target entity index, -2
-                  their hero, -1 unresolved; -1 on a cast), px py (a move's
-                  destination, lane frame), n (the orders in the step)
-  ground.parquet  a row per step: ep, step, g0..g31 (the ground height at 16 directions x 200 and 400 units around
-                  our hero), mana (our hero's mana)
-  episodes.json   one record per episode
+                  z the height), hp (health fraction x 255), health (raw health, creeps and towers only), seen (a hero:
+                  visible to the other team; other rows 1), fx fy (facing in the lane frame x 100)
+  ground          obs.Demo.episode's rows: ep, step, g0..g31 (the ground height at 16 directions x 200 and 400 units
+                  around our hero), mana (our hero's mana); build keeps ep step mana
 
-Two orders in one step: the later one is the step's label, because it is what stands after the step. Moving it to the
-next step instead put 22% of aligned attack labels a frame after their click. What the network sees at a step (positions
-relative to our hero, changes since the previous step) is derived at load time, not stored.
+What the network sees at a step (positions relative to our hero, changes since the previous step) is derived at load
+time, not stored. Step labels are derived downstream (dota-bc-bot's dotabc.labels).
 """
 from __future__ import annotations
 
-import json
 import os
-from pathlib import Path
-from typing import Any, Iterator
 
 STEP = 0.1  # s between steps
 KIND = {"m": 2, "r": 3, "s": 4}
-TYPE = {"move": 1, "move_to": 1, "attack_move": 1, "attack": 2, "hold": 3, "cast": 4, "cast_pos": 4, "cast_target": 4, "stop": 5}
-# What became of a hero click (clicks.parquet fate): its step's label, replaced by a later click in the same step, a
-# repeat of the hero's previous attack (dropped), a wind-up repeat of a cast (dropped), dropped by the label cleaning's
-# rep rule, an order type with no label, a move without a destination, at or past the episode's end, before the
-# episode's start (the pre-horn part), or before the replay's first frame of the window.
+# clicks.parquet fate. The build sets only pre_window (before the episode's start: the pre-horn part), no_frame
+# (before the replay's first frame of the window) and no_type (every other click, as the build runs no label path);
+# the other codes are those of the label cleaning, which now runs downstream.
 FATE = {"label": 0, "overwritten": 1, "attack_rep": 2, "windup": 3, "clean_rep": 4, "no_type": 5, "no_pos": 6,
         "outside": 7, "pre_window": 8, "no_frame": 9,
-        "inserted": 10}  # (labels_all.parquet only: an attack label the cleaning inserted, not a click)
+        "inserted": 10}  # (an attack label the cleaning inserted, not a click)
 UNIT_COLS = ("ep", "step", "ent", "kind", "side", "x", "y", "z", "hp", "health", "seen", "fx", "fy")
 NGROUND = 32  # the ground around our hero: 16 directions x (200, 400)
 GROUND_COLS = ("ep", "step") + tuple(f"g{i}" for i in range(NGROUND)) + ("mana",)
-STEP_COLS = ("ep", "step", "type", "tgt", "px", "py", "n")
 
 
 def schemas():
     """The parquet schemas of the base columns.
 
     Returns:
-        (units, steps, ground) pyarrow schemas: UNIT_COLS, STEP_COLS and GROUND_COLS with their integer types.
+        (units, ground) pyarrow schemas: UNIT_COLS and GROUND_COLS with their integer types.
     """
     import pyarrow as pa
     u = pa.schema([("ep", pa.int32()), ("step", pa.uint16()), ("ent", pa.int16()), ("kind", pa.uint8()), ("side", pa.uint8()),
@@ -56,9 +44,7 @@ def schemas():
                    ("seen", pa.uint8()), ("fx", pa.int8()), ("fy", pa.int8())])
     g = pa.schema([("ep", pa.int32()), ("step", pa.uint16())] + [(f"g{i}", pa.int16()) for i in range(NGROUND)]
                   + [("mana", pa.int16())])
-    s = pa.schema([("ep", pa.int32()), ("step", pa.uint16()), ("type", pa.uint8()), ("tgt", pa.int16()), ("px", pa.int16()),
-                   ("py", pa.int16()), ("n", pa.uint8())])
-    return u, s, g
+    return u, g
 
 
 def i16(v: float) -> int:
@@ -73,89 +59,3 @@ def get_view() -> int:
     """Return active creep observation radius (reads DOTAPARSE_VIEW env override dynamically)."""
     env = os.environ.get("DOTAPARSE_VIEW")
     return int(env) if env else VIEW
-
-
-def step_rows(ep: int, orders: list[dict[str, Any]], n_steps: int, mask: bool = False,
-              src: bool = False, fate: dict | None = None) -> Iterator[tuple]:
-    """The steps.parquet rows of one episode: the cleaned orders at their steps.
-
-    An order goes to step round(dt / STEP); of several in one step the latest is the label and n counts them. Orders at
-    or past n_steps, of a type not in TYPE, or moves without a destination (a move to a unit whose position the window
-    does not have) are dropped.
-
-    Args:
-        ep: the episode index.
-        orders: the cleaned orders (dicts with "dt", "order" and optionally "pos", "target_ent", "target"
-            ("h" their hero), "lm"), in any order.
-        n_steps: the episode's steps.
-        mask: add a last column lm, the label order's "lm" (dotaparse.clean_labels: 1 means no type, cell or target
-            loss).
-        src: add the label order's source columns (rk, tc, nu, seq) after lm (build sets them on every order).
-        fate: when given, filled with cid -> FATE code for every order carrying a "cid" (label, overwritten,
-            outside, no_type, no_pos).
-
-    Yields:
-        (ep, step, type, tgt, px, py, n) tuples in step order, plus (lm,) when mask is set, plus (rk, tc, nu, seq)
-        when src is set.
-    """
-    taken: dict[int, tuple] = {}
-    per_step: dict[int, int] = {}
-    won: dict[int, Any] = {}  # step -> the cid of its label order
-    f_ = fate if fate is not None else {}
-    for o in sorted(({**o, "n": 1} for o in orders), key=lambda o: o["dt"]):
-        cid = o.get("cid")
-        step = int(round(o["dt"] / STEP))
-        if step >= n_steps:
-            if cid is not None:
-                f_[cid] = FATE["outside"]
-            continue
-        ty = TYPE.get(o["order"])
-        if ty is None:
-            if cid is not None:
-                f_[cid] = FATE["no_type"]
-            continue
-        tgt, px, py = -1, 0, 0
-        if ty == 2:
-            if "target_ent" in o:
-                tgt = i16(o["target_ent"])
-            elif o.get("target") == "h":
-                tgt = -2
-        if ty == 1:
-            if not o.get("pos"):
-                if cid is not None:
-                    f_[cid] = FATE["no_pos"]
-                continue
-            px, py = i16(o["pos"][0]), i16(o["pos"][1])
-        per_step[step] = per_step.get(step, 0) + 1
-        prev = won.get(step)
-        if prev is not None:
-            f_[prev] = FATE["overwritten"]
-        won[step] = cid
-        if cid is not None:
-            f_[cid] = FATE["label"]
-        taken[step] = (ty, tgt, px, py, per_step[step], int(o.get("lm", 0)),  # sorted by time: a step's later order replaces its earlier
-                       (o.get("rk", 0), o.get("tc", 0), o.get("nu", 0), o.get("seq", 0)))
-    for step in sorted(taken):
-        ty, tgt, px, py, n, lm, sc = taken[step]
-        yield (ep, step, ty, tgt, px, py, min(255, n)) + ((lm,) if mask else ()) + (sc if src else ())
-
-
-def read(out: Path) -> dict[str, Any]:
-    """Load a dataset directory.
-
-    Args:
-        out: the directory with episodes.json, units.parquet, steps.parquet and optionally ground.parquet.
-
-    Returns:
-        {"episodes": [records], "units": {col: numpy array}, "steps": {col: list}} and, when present,
-        "ground": {col: numpy array}.
-    """
-    import pyarrow.parquet as pq
-    out = Path(out)
-    cols = lambda t: {c: t.column(c).to_numpy() for c in t.column_names}  # numpy columns: a units table can have tens of millions of rows
-    d = {"episodes": json.loads((out / "episodes.json").read_text()),
-         "units": cols(pq.read_table(out / "units.parquet")), "steps": pq.read_table(out / "steps.parquet").to_pydict()}
-    if (out / "ground.parquet").exists():
-        d["ground"] = cols(pq.read_table(out / "ground.parquet"))
-    return d
-

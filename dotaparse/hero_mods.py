@@ -3,7 +3,7 @@
 The parser's Items class writes one sidecar per game (ID.items.jsonl). Its 'm' lines are modifier adds and removals per
 entity (e, ix the modifier's slot, n the name, d the duration, ct the creation time in server game time, st the stack
 count) and its 'i' lines are inventory slot changes. Instances turns the 'm' lines into modifier instances and decides
-which are alive at a time (the one rule of both mods.parquet and mods_inst.parquet); Side adds the per-hero range-item
+which are alive at a time (the one rule of mods_inst.parquet and of the Track Store's m stream); Side adds the per-hero range-item
 spans and answers two queries for a unit at parse time t: mods() (the alive instances, one entry per name) and
 range_bonus(). ItemsFile is the shared
 reader that every sidecar consumer in the build (Side, item_obs.Sidecar, rune_obs.Runes, build.Vitals) uses so the file
@@ -114,7 +114,7 @@ class Side:
 
     Attributes:
         inst: the game's Instances (the vocabulary's names): the modifier instances alive at a time, shared by mods()
-            (mods.parquet, one entry per name) and the build's mods_inst.parquet (each instance).
+            (one entry per name) and the build's mods_inst.parquet (each instance).
         seg: inst.seg, entity -> modifier segments [(t0, t1, name, ix, d, ct, st)].
         items: hero entity -> range-item spans [(t0, t1, bonus)] in inventory slots 0-5.
         offset: the game's ct - t offset (s), inst.offset.
@@ -131,7 +131,7 @@ class Side:
         self.range_items = {n: int(v) for n, v in rb["items"].items()}
         self.range_mods = {n: int(v) for n, v in rb["modifiers"].items()}
         src = src or ItemsFile(path)
-        # the modifier segments: Instances' alive instances (one implementation for mods.parquet and mods_inst.parquet)
+        # the modifier segments: Instances' alive instances (one implementation for Side.mods and mods_inst.parquet)
         self.inst = Instances(src, names=set(vocab()[0]) | set(self.range_mods))
         self.seg, self.offset = self.inst.seg, self.inst.offset
         slots: dict[tuple, tuple] = {}
@@ -193,7 +193,7 @@ NORB = 3  # Invoker keeps his 3 newest orbs
 class Instances:
     """One game's modifier instances, each kept separately, and which of them are alive at a time.
 
-    The one rule for both modifier tables: mods.parquet (Side.mods, one entry per name) and mods_inst.parquet (at(),
+    The one rule for both modifier views: Side.mods (one entry per name) and mods_inst.parquet (at(),
     each instance) are views of the same alive instances.
 
     An instance is a (unit, ix) of the sidecar's 'm' adds with one creation time ct. It is alive from its add until the

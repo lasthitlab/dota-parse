@@ -17,13 +17,13 @@ build. The data must match the map of the game version the replays were recorded
 gives wrong rune sight or wrong ground inputs without any error. A build no shipped map covers raises `ValueError`
 unless both variables are set. See [updating-builds.md](updating-builds.md) for how to add a new Dota 2 build.
 
-Everything else the builder reads comes from dotabc (section 3).
+Everything else the builder reads comes from dota-tables (section 3).
 
 Contents
 
 1. [The fog-of-war map file](#1-the-fog-of-war-map-file)
 2. [The ground-height grid](#2-the-ground-height-grid)
-3. [Tables from dotabc](#3-tables-from-dotabc)
+3. [Tables from dota-tables](#3-tables-from-dota-tables)
 
 ---
 
@@ -98,32 +98,32 @@ ground-ring inputs: `ground.parquet` `g0..g31` in the lane frame and, in the who
 - **Checks.** `dotaparse.obs.ground_grid` reads each file once per process. It raises `ValueError` when `rows` is not
   `cells` rows of `cells` values each.
 
-## 3. Tables from dotabc
+## 3. Tables from dota-tables
 
 These come with the dependencies; you do not supply them.
 
 | what | where | used for |
 |---|---|---|
-| Ability vocabulary | dotabc `tables/vocab/abilities.json` | `abil.parquet` / `casts.parquet` / `vecs.parquet` `ab` (index + 1, 0 unknown) |
-| Item ids | dotabc `vocab.item_ids()` (`tables/vocab/items.json`) | `items.parquet`, `item_labels.parquet`, `casts.parquet` `iid` (sorted names from 1, 0 unknown) |
-| Modifier vocabulary | dotabc `tables/vocab/modifiers.json` (`names` and the `own` subset) | `mods.parquet` `mod`, and which modifiers are shown on our hero only |
-| Vocabulary hash | dotabc `vocab.vocab_hash()` | `vocab.json`, `meta.json` `input.vocab` |
-| Cast points and behaviour | dotabc `tables/builds/<KV_BUILD[set]>/cast_points.json` | `casts.parquet` `beh`, vector-cast detection, datacheck's cast measurements |
-| Hero table | dotabc `tables/builds/<KV_BUILD[set]>/units.json` (`heroes`, column 0 `ranged`) | Whether a hero attacks at range, for the cleaning rules' swing targets |
-| Game values | dotabc `tables/builds/<KV_BUILD[set]>/game.json` (`towers`, `melee`, `range_bonus`) | `units.parquet` towers' `max` and attack stats, `rngb`; `attacks.parquet`'s melee radius and reach |
-| Attack values | dotabc `tables/builds/<KV_BUILD[set]>/units.json` (`heroes`; `units` rows `melee`, `ranged`, `siege`), columns `attack_point`, `projectile_speed`, `ranged` | `units.parquet` `apt` and `proj` of heroes and lane creeps (`dotaparse.vocab.unit_attack`) |
-| Layout constants | dotabc `consts` | imported as they are (`NGROUND`, `MAXU_STORED`, `NDIR`, `RADII`, `ATTACK_ACTS`, `hero_key`) |
+| Ability vocabulary | dota-tables `dotatables/tables/vocab/abilities.json` | `abil.parquet` / `orders.parquet` / `vecs.parquet` `ab` (index + 1, 0 unknown) |
+| Item ids | dota-tables `dotatables/tables/vocab/items.json` (`dotaparse.vocab.load_ids`) | `items.parquet`, `item_labels.parquet`, `orders.parquet` `iid` (sorted names from 1, 0 unknown) |
+| Modifier vocabulary | dota-tables `dotatables/tables/vocab/modifiers.json` (`names` and the `own` subset) | `mods_inst.parquet` `mod`, and which modifiers are shown on our hero only |
+| Vocabulary hash | `dotatables.vocab.vocab_hash()` | `vocab.json`, `meta.json` `input.vocab` |
+| Cast points and behaviour | dota-tables `dotatables/tables/builds/<KV_BUILD[set]>/cast_points.json` | `orders.parquet` `beh`, vector-cast detection, datacheck's cast measurements |
+| Hero table | dota-tables `dotatables/tables/builds/<KV_BUILD[set]>/units.json` (`heroes`, column 0 `ranged`) | Whether a hero attacks at range, for swings.parquet's targets (`how`) |
+| Game values | dota-tables `dotatables/tables/builds/<KV_BUILD[set]>/game.json` (`towers`, `melee`, `range_bonus`) | `units.parquet` towers' `max` and attack stats, `rngb`; `attacks.parquet`'s melee radius and reach |
+| Attack values | dota-tables `dotatables/tables/builds/<KV_BUILD[set]>/units.json` (`heroes`; `units` rows `melee`, `ranged`, `siege`), columns `attack_point`, `projectile_speed`, `ranged` | `units.parquet` `apt` and `proj` of heroes and lane creeps (`dotaparse.vocab.unit_attack`) |
+| Shared constants | `dotatables.vocab` | imported as they are (`ATTACK_ACTS`, `BEH`, `hero_key`, ...: `dotaparse.vocab` re-exports them) |
 
-The dotabc commit is pinned in `pyproject.toml`.
+The dota-tables commit is pinned in `pyproject.toml`.
 
 Each game uses the tables of its own build's KV set (`dotaparse.vocab.kv_set`, the same rule as `meta.json`
 `ep_meta`): set A, builds 6980-6993, reads `tables/builds/6987`; set B, builds 6995-6999, reads `tables/builds/6997`; set C, builds 7001-7010, reads `tables/builds/7010`.
-The build reads the game's build from its manifest record (`build`) and raises without one. dotabc's
-`tables/SOURCES.md` names the GameTracking-Dota2 commit each of those tables was generated from.
+The build reads the game's build from its manifest record (`build`) and raises without one. dota-tables'
+`dotatables/tables/SOURCES.md` names the GameTracking-Dota2 commit each of those tables was generated from.
 
 Of the per-build KV values the build writes only the attack values a replay does not network: a hero's or lane creep's
 attack point (`apt`, the KV `AttackAnimationPoint` x 1000) and projectile speed (`proj`, 0 for a melee unit). A hero is
 looked up by its KV name (`CDOTA_Unit_Hero_KeeperOfTheLight` -> `keeper_of_the_light`). Damage, base attack time,
 range and creep armor come from the replay (the lane file's `s` lines). The other KV values are not written by this
-package: the conversion records only each game's KV set name (`meta.json` `ep_meta`), and dotabc applies them at load
+package: the Track Store records only each game's KV set name (`meta.json` `ep_meta`), and dotabc applies them at load
 time.

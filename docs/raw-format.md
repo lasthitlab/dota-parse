@@ -141,7 +141,7 @@ A hero's or lane creep's attack stats when they change, written before the frame
 | 6 | agility (the hero's total; 0 for a creep) |
 
 Not networked: attack speed (an attack's playback rate in its `a` line stands in), total armor, attack point and
-projectile speed. The build takes the last two from dotabc's tables of the game's build (`dotaparse.vocab.unit_attack`,
+projectile speed. The build takes the last two from dota-tables' tables of the game's build (`dotaparse.vocab.unit_attack`,
 [inputs.md](inputs.md) section 3).
 
 ### p: a projectile launched

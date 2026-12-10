@@ -1,6 +1,6 @@
 # The pipeline
 
-This document walks through the steps from a replay to a merged conversion directory. Each step is a Python module
+This document walks through the steps from a replay to a merged Track Store, the format dota-bc-bot trains on. Each step is a Python module
 run as `python -m dotaparse.<module>`. `dotaparse.pipeline.build_pack` chains the per-pack steps, and
 `scripts/build_pack.py` wraps it for one pack tar. The code is the reference: where this text and the code disagree,
 the code wins.
@@ -12,7 +12,7 @@ Contents
 3. [Packs and manifests](#3-packs-and-manifests)
 4. [Datacheck](#4-datacheck)
 5. [Build](#5-build)
-6. [Convert shard](#6-convert-shard)
+6. [The Track Store](#6-the-track-store)
 7. [Attacks](#7-attacks)
 8. [build_pack: one pack end to end](#8-build_pack-one-pack-end-to-end)
 9. [Merge](#9-merge)
@@ -26,13 +26,13 @@ Contents
 |---|---|---|---|
 | parse | `scripts/parse.py`, `dotaparse.parse.Parser` | `ID.dem` | `ID.jsonl`, `ID.items.jsonl`, `ID.abil.jsonl` ([raw-format.md](raw-format.md)) |
 | datacheck | `python -m dotaparse.datacheck pack` | a manifest and the raw files | one JSON line per game, then one pack line |
-| build | `python -m dotaparse.build build` | raw-file directories with manifests | a built directory: `train/`, `test/` ([built-tables.md](built-tables.md)) |
-| convert shard | `python -m dotaparse.convert shard` | tars of built directories, manifests | a conversion shard |
-| attacks | `python -m dotaparse.attacks games` / `merge` | a shard's `episodes.json`, the raw lane files | the shard's `attacks.parquet` ([attacks.md](attacks.md)) |
-| merge | `python -m dotaparse.convert merge` | shards, in order | one conversion directory |
+| build | `python -m dotaparse.build build`, `dotaparse.pipeline.build_pack` | raw-file directories with manifests | a built directory (`train/`, `test/`) or a Track Store shard ([built-tables.md](built-tables.md)) |
+| attacks | inside the build; standalone `python -m dotaparse.attacks games` / `merge` | episodes, the raw lane files | `attacks.parquet` ([attacks.md](attacks.md)) |
+| merge | `python -m dotaparse.track merge` | Track Store shards, in order | one Track Store, optionally packed |
 
-The conversion directory is the format specified in dotabc's
-[docs/spec.md](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/spec.md).
+The Track Store's stream format is specified in dota-bc-bot's
+[docs/spec.md](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/spec.md). Step labels are not made here: the
+build writes every order and swing losslessly and dota-bc-bot's `dotabc.labels` cleans them into labels.
 
 ## 2. Parse
 
@@ -83,7 +83,7 @@ The per-pack steps work on a **pack**: a directory (or, for `scripts/build_pack.
 |---|---|---|
 | `id` | all steps | The game id, the stem of its raw files |
 | `pair` | datacheck, build | The mid pair, `{"2": radiant hero, "3": dire hero}`, class names without `CDOTA_Unit_Hero_` |
-| `build` | convert shard | The game's server build. It selects the static KV set recorded in `meta.json` `ep_meta` (`dotaparse.convert.KVS`). A build outside every set fails the shard. |
+| `build` | datacheck, build | The game's server build. It selects the static KV set and the map (`dotatables`), recorded in the Track Store's `meta.json` `ep_meta`. A build outside every set fails. |
 | `start_time`, `rank` | datacheck | Optional; copied into its game lines |
 
 ## 4. Datacheck
@@ -133,38 +133,23 @@ Matches are split by the sha1 of their id. A tenth go to `test` (fold -1) and th
 Both sides of a match share the split. The build writes `OUT/train` and `OUT/test`, each with the tables in
 [built-tables.md](built-tables.md), and prints a summary line per split (`train: ...`, `test: ...`).
 
-What happens to the clicks before they become step labels, in order:
+What the build does with our hero's clicks (orders.parquet, [built-tables.md](built-tables.md#3-ordersparquet-swingsparquet)):
 
 1. Each click goes to the last step whose frame is before the click (the bot sees, then orders).
 2. Vector casts are paired with their vector order ([vector-casts.md](vector-casts.md)).
-3. A rune pickup on a power-spot rune becomes an attack label on that spot's row ([rune-sight.md](rune-sight.md)).
-4. A cast click on an ability already in its wind-up is dropped (the repeat changes nothing in game).
-5. An attack click on the same target as the last kept order, itself an attack, within 0.5 s of that run's latest
-   click is dropped.
-6. The cleaning rules of `dotaparse.clean_labels` run (section 10).
-7. Of several orders in one step, the latest is the label (`stepdata.step_rows`).
+3. A rune pickup on a power-spot rune is stored as an attack on that spot's row ([rune-sight.md](rune-sight.md)).
+4. A cast click on an ability already in its wind-up is flagged (`windup` 1), not dropped.
 
-## 6. Convert shard
+Nothing is dropped or merged. The rest of the label path (attack repeats, the cleaning rules, one label per step) is
+dota-bc-bot's `dotabc.labels.clean`.
 
-```bash
-python -m dotaparse.convert shard --out SHARD [--tmp DIR] [--manifest M ...] PREFIX=TAR ...
-python -m dotaparse.convert convert DIR... --out OUT [--workers N]
-```
+## 6. The Track Store
 
-`shard` extracts each tar of built directories under a temporary directory (`--tmp`), at `PREFIX`, and converts the
-directories with a non-empty `episodes.json` (sorted within a tar, the tars in the order given). It writes:
-
-- the track streams, label arrays, `episodes.json`, `meta.json` and the sidecar tables
-  ([built-tables.md](built-tables.md#8-the-conversion-shard));
-- `dirs.txt`: the source directories relative to the extraction root (`PREFIX/...`), the same list as `meta.json`
-  `dirs`;
-- with `--manifest`: `meta.json` `ep_meta`, one row `[match, build, kvs]` per game.
-
-A set of tars with no non-empty directory gives an empty shard: an empty `dirs.txt` and an `empty` marker, which the
-merge skips. `convert` does the same for directories already on disk, without `dirs.txt` or `ep_meta`.
-
-The conversion stores every modifier name and no static KV values. dotabc applies the modifier subset and the
-per-build KV values at load time, so `meta.json` `input.mod_keep` and `input.kv_md5` are null.
+With `fmt="track"` the build writes its tables into a Track Store shard instead of a built directory: the dense
+tables (units, modifiers, abilities, globals) as track streams in blocks of 300 steps, the event tables beside them as
+Parquet ([built-tables.md](built-tables.md#8-the-track-store)). The ground-height rings are derived from the map's
+ground grid at this point. The store keeps every modifier name and no static KV values: dotabc applies the modifier
+subset and the per-build KV values at load time.
 
 ## 7. Attacks
 
@@ -173,7 +158,8 @@ python -m dotaparse.attacks games EPISODES.json LANE_DIR PART.parquet        one
 python -m dotaparse.attacks merge EPISODES.json OUT.parquet PART.parquet ...  the parts -> attacks.parquet
 ```
 
-`games` reads the raw lane file (`ID.jsonl`) of every game of the shard's `episodes.json` found in `LANE_DIR`, with
+The build computes `attacks.parquet` for its own episodes while it reads each lane file. The two commands do the
+same for an existing `episodes.json`: `games` reads the raw lane file (`ID.jsonl`) of every game found in `LANE_DIR`, with
 the melee distances of the game's KV set (its build in `LANE_DIR/manifest`). It writes the part's rows, plus `PART.done.npy` (the episodes done), and prints
 `attacks games: ...; {stats}`. `merge` refuses a game in two parts or a game in none, and writes the rows sorted by
 `(ep, s0)`. The method is in [attacks.md](attacks.md).
@@ -181,60 +167,45 @@ the melee distances of the game's KV set (its build in `LANE_DIR/manifest`). It 
 ## 8. build_pack: one pack end to end
 
 ```bash
-python scripts/build_pack.py PARSE_TAR MANIFEST OUT [--games IDS_FILE] [--name NAME] [--prefix P]
+python scripts/build_pack.py PARSE_TAR MANIFEST OUT [--games IDS_FILE] [--name NAME] [--prefix P] [--workers N] [--view R] [--fmt parquet|track]
 ```
 
 - `NAME` defaults to the tar's name up to its first dot.
 - `--games` keeps only the listed game ids.
-- `--prefix` sets the shards' directory prefix (default `NAME`).
+- `--prefix` sets the chunks' directory prefix (default `NAME`).
+- `--workers` sets the worker processes (default the CPU count, or `$DOTAPARSE_WORKERS`); `--view` the creep
+  observation radius (default 3200); `--fmt` the output (default `parquet`).
 
 The script unpacks the games' raw files into `OUT/wNAME/raw/` (decompressed; `OUT/wNAME` must not exist yet) and calls
-`dotaparse.pipeline.build_pack`, which runs each step in its own Python process so that a build's peak memory returns
-to the system when the step ends:
+`dotaparse.pipeline.build_pack`:
 
-1. It writes `raw/manifest` and runs datacheck on every game. The failing games are listed in the result's `fail`
-   (and in `OUT/wNAME/excl`) and left out.
-2. It cuts the kept games into `k = ceil(games / chunk)` chunks, `chunk` = 10 by default. Game `i` of the kept list
-   goes to chunk `i % k`. Each chunk gets an input directory `in/cK` (its manifest and symlinks to the raw files).
-3. For each chunk:
-   - build `out/cK` (`train/` and `test/`);
-   - tar it and convert it into the shard `shards/cK` (`convert shard` with the chunk's manifest, so `ep_meta` is
-     written);
-   - unless the shard is empty, run `attacks games` on the chunk's raw lane files and `attacks merge` into
-     `shards/cK/attacks.parquet`. A non-empty shard with no attacks rows is an error.
-4. It removes `in/`.
+1. It writes `raw/manifest` and checks the pack's membership (datacheck's pack-level check).
+2. It cuts the games into `k = ceil(games / chunk)` chunks, `chunk` = 10 by default; game `i` goes to chunk `i % k`.
+3. Each chunk runs in a worker process: datacheck on each game, then the build of the games that pass, each lane file
+   read once (datacheck, the build and the attacks share the parse). It writes `out/cK` (parquet) or `shards/cK`
+   (track). A non-empty chunk with no attacks rows is an error.
+4. The failing games are listed in the result's `fail` and in `OUT/wNAME/excl`. When a game failed in a pack of several
+   chunks, the chunks are rebuilt from the kept games, so the chunking is the same as with those games left out.
 
-The script then writes three files:
+The script then writes two files:
 
 | file | content |
 |---|---|
-| `OUT/NAME.built.tar` | `out/`: every chunk's built directory (`cK/train`, `cK/test`) |
-| `OUT/NAME.shards.tar` | `shards/`: every chunk's shard (`cK/`) |
-| `OUT/NAME.json` | `{"fail": {game id: [checks]}, "until", "out": the build's summary lines, "shards": per chunk {"c", "G", "rows": row counts of kills / vecs / attacks / items, "attacks_stats", "s"} or {"c", "empty": true}}` |
+| `OUT/NAME.built.tar` | `out/` or `shards/`: every chunk (`cK/`) |
+| `OUT/NAME.json` | `{"fail": {game id: [checks]}, "until", "out": the build's summary lines, "chunks": per chunk {"c", "G", "attacks_rows", "attacks_stats", "s"} or {"c", "empty": true}}` |
 
-`OUT/wNAME` (`raw/`, `out/`, `shards/`) is kept for inspection.
+`OUT/wNAME` (`raw/` and the chunks) is kept for inspection.
 
 ## 9. Merge
 
 ```bash
-python -m dotaparse.convert merge --out OUT SHARD ...
+python -m dotaparse.track merge --out OUT [--out-pack NNNN.tar] SHARD ...
 ```
 
-The merge writes what one `convert` of all the shards' directories would write, apart from the npz files' zip
-timestamps:
-
-- Empty shards are skipped. Every other shard must be finished (`done`) and converted with the same settings and code:
-  the same `meta.json` `input` apart from `episodes_md5`, the same `T`, and the same stream files with the same dtypes
-  and row shapes.
-- `OUT` must be absent or empty.
-- The streams are concatenated in shard order. The block counts, `blocks.npy`, `fi.npy` and `episodes.json` are
-  renumbered, and the `small_*.npz` arrays are padded to the longest game.
-- The sidecars (`items`, `item_labels`, `kills`, `vecs`, `attacks`) are concatenated with `ep` renumbered. A label
-  table (`kills`, `vecs`, `attacks`) present in some shards only is an error.
-- `ep_meta` must be in every shard or in none.
-- `dirs.txt` and `meta.json` `dirs` are the shards' `dirs.txt` lines, in order.
-
-Shard order fixes the game order of the merged conversion.
+The shards are concatenated in the order given: the streams, block counts, `blocks.npy`, `fi.npy`, `episodes.json`,
+the event Parquets and `ep_meta`, with `ep` renumbered. Every shard must have the same vocabulary hash and layout
+version. `--out-pack` also writes the store as one pack (`dotaparse.pack`; the format is dota-bc-bot's
+[docs/pack.md](https://github.com/lasthitlab/dota-bc-bot/blob/main/docs/pack.md)). Shard order fixes the game order.
 
 ## 10. The recipe and its environment variables
 
@@ -244,7 +215,8 @@ of the caller's environment). The defaults are the settings the published data u
 | Recipe field | variable | default | meaning |
 |---|---|---|---|
 | `until` | `DOTAPARSE_UNTIL` | `360` | Seconds of game time read by datacheck and the build |
-| `chunk` | (none) | `10` | Games per built chunk and shard |
+| `chunk` | (none) | `10` | Games per built chunk |
+| `view` | `DOTAPARSE_VIEW` | `3200` | The creep observation radius around our hero |
 
 Two more variables override the shipped map data ([inputs.md](inputs.md)) for every build:
 
@@ -255,17 +227,6 @@ Two more variables override the shipped map data ([inputs.md](inputs.md)) for ev
 
 ### The cleaning rules
 
-The rules rewrite a hero's clicks before they become step labels. Every rule runs, in this order, after the rune pickups,
-wind-up repeats and attack repeats:
-
-| rule | what it does |
-|---|---|
-| `stophold` | Stop becomes hold. The two behave the same in game. |
-| `rep` | A repeated click collapses to the first click of its run when no other order of the hero lies between them: an attack on the same target, a move or attack-move to exactly the same point, or a run of stop / hold. |
-| `amove` | An attack-move click becomes a move label at its step, aimed at the unit the hero then attacked, plus an attack label on that unit at the start of the hero's first swing after the click, if no other order lies between. With no such swing, or the unit unresolved, only the move is kept, to the click's own point. |
-| `implicit` | A self-acquired swing (the last order was a move, stop or hold, at least 0.15 s before, nothing between) becomes an attack label at the swing's start. Only the first such swing is labelled, then each later one on a new target. |
-| `mask` | Sets the steps' `lm` column (1: no type, cell or target loss) on move-to clicks and on inserted attacks whose target is unresolved or not among the step's unit rows. Without `mask` such attacks are not inserted. |
-
-A swing's target is read from its release: a ranged hero's attack projectile (`p` line), or for a melee hero the
-outgoing-damage overhead alert (`ov`, type 18) from its controlling player. The active rules and their counts are
-written to the built directory's `flags`.
+The label cleaning rules (`stophold`, `rep`, `amove`, `implicit`, `mask`) moved to dota-bc-bot with the rest of the
+label path; they are described in `dotabc.labels.clean`. The build writes what they read: orders.parquet (every click
+with its source fields) and swings.parquet (each swing's start and target).

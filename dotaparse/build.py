@@ -1,86 +1,35 @@
-"""Build behaviour-cloning tables from parsed packs of 1v1 mid games.
+"""Build the lossless per-episode tables from parsed packs of 1v1 mid games.
 
 Input is one or more extracted pack directories, each holding a manifest and per game the parser's lane file (ID.jsonl),
 ability sidecar (ID.abil.jsonl) and Items sidecar (ID.items.jsonl). Every game contributes both mid heroes' sides. The
-output directory gets OUT/train and OUT/test, each with the Parquet tables below, episodes.json, a flags file,
-skipped_games.json and vocab.json (the vocabularies' hash, checked by the conversion and the trainer).
+output is either a built directory (fmt "parquet": OUT/train and OUT/test, each with the Parquet tables below,
+episodes.json, flags, skipped_games.json and vocab.json) or a Track Store shard (fmt "track", dotaparse.track).
 
 Episodes. Each (match, side) is one episode covering true game time 0 to UNTIL from the horn (step = true time / 0.1);
 a game without a horn is left out. Each episode records true_start_s, offset_s and clock_basis. Matches are split by the
 sha1 of their id: a tenth is test (written to OUT/test only), the rest is split into folds 0-3; both sides of a match
 share the split.
 
-Tables (each keyed by ep and step; "ent" is the unit column's code: -1 our hero, -2 theirs, else the entity index):
+The tables are lossless: no label cleaning runs here. Step labels (deduplication, the clean_labels rules, the label
+mask) are derived downstream from orders.parquet and swings.parquet (dota-bc-bot's dotabc.labels). Tables ("ent" is the
+unit column's code: -1 our hero, -2 theirs, else the entity index; docs/built-tables.md has every column):
 
-  units.parquet  the unit rows of the obs / stepdata tables, plus:
-                 rngb  the attack range bonus that the bot's GetAttackRange includes and the replay's base
-                       m_iAttackRange (rng) lacks (hero_mods.Side.range_bonus: Dragon Lance / Hurricane Pike, dragon
-                       form, Enchant Totem); 0 on creeps and towers
-                 hlvl  a hero's level (m_iCurrentLevel, the bot's GetLevel; theirs only in rows where they are seen);
-                       0 for non-heroes
-                 bdp   a tier 2+ tower's backdoor protection (backdoor(): no enemy creep within game.json's
-                       backdoor.radius (900) for its activation_time (15 s); the bot API does not list it, so it is
-                       derived for both sides); 0 for non-towers and tier 1 towers,
-                       which have none. The mid T1 / T2 towers have rows (obs.TOWER).
-                 wx wy wfx wfy wsx wsy (world position, facing x 100, shot target minus position:
-                       obs.WORLD_COLS); fog (their hero's row kept from its last sighting: steps since, 0 on a seen row;
-                       cleared on its death; a remembered row has seen 0, no activity, attack or launches, and its
-                       level, vitals and modifiers as last seen); vh vmh vm vmm vhr vmr (a hero's health, max health,
-                       mana, max mana, health and mana regen x 100, from the lane file's h and the Items r lines);
-                       rst rty rsn (a rune spot's row, kind obs.RUNE, ent RUNE_ENT + slot: rune_obs)
-  steps.parquet  one row per labelled step (stepdata.step_rows on the raw clicks, each aligned to the last step whose
-                 frame is before the click). Dropped before labelling: rune pickups are relabelled (below), cast
-                 clicks repeating an ability already in its wind-up, and an attack click on the target of the last
-                 kept order, itself an attack, within 0.5 s of that run's latest click (attack_repeats). wpx wpy
-                 are the click's world point; the mask rule adds lm.
-  ground.parquet the obs ground rows, then w0..w31 (the ground ring in world axes), tod (time of day x 10000) and
-                 alive (their hero alive).
-  abil.parquet   each step's ability slots (slots 0..5 of m_vecAbilities that hold an ability; no talents):
-                 ep step who slot ab lvl ph cd mc ok ch hd ac tg au. who 0 is our hero, with every field. who 1 is
-                 theirs, only at steps where our team sees them and only what a human sees in the UI: ab, ph (the
-                 cast animation), hd ac tg au; lvl 0, cd -1, mc 0 and ch 0 (these reveal the level), ok 0
-                 (IsFullyCastable would reveal readiness). ab is the ability id (vocab.ABILITIES' order + 1, 0
-                 unknown); lvl the level; ph 1 in the ability phase; cd the cooldown left in 0.1 s; mc the mana cost;
-                 ok castable now (levelled, activated, off cooldown, enough mana); ch charges; hd hidden; ac
-                 activated; tg toggled on; au autocast on.
-  casts.parquet  each cast click (orders 5 cast_pos, 6 cast_target, 7 tree, 8 no target, 9 toggle, 20 autocast) at the
-                 step where step_rows places a click: ep step dt ty slot ab item tgt px py beh iid wpx wpy.
-                 slot / ab identify the ability (the order's ab is the ability's entity index, the ability sidecar's
-                 ai); item 1 for an item cast (slot -1, ab 0, iid the item id from vocab.load_ids); tgt the unit
-                 target in the units' ent code (-9 none); px py the point in the lane frame (0 0 none); beh the
-                 ability's behaviour bits (BEH). A cast click while that ability is already in its phase (an earlier
-                 click started the wind-up) gives no row and no step label: a repeat during the wind-up changes
-                 nothing in game, as measured with the bot API and on replay casts.
-  mods.parquet   the modifiers the bot API shows on each unit row at a step (hero_mods; the vocabulary's "own" names
-                 on our hero only): ep step ent mod rem st, one row per name of the alive instances
-                 (hero_mods.Instances, as mods_inst.parquet). mod is the vocabulary id (from 1), rem the remaining
-                 duration in 0.1 s (GetModifierRemainingDuration; -1 permanent), st the stack count.
-  items.parquet, item_labels.parquet  our hero's inventory and item uses (item_obs), numbered like episodes.json.
-  kills.parquet  each lane creep death in the episode, from the lane file's k lines (the combat log's DEATH matched
-                 to the creep's entity; kent the killing hero's entity): ep, step (align_step: the last step before
-                 the death, the creep still in that step's rows), ent, own (1 our side's creep), who (1 our hero, 2
-                 theirs, 0 not a hero), deny (the killer's team is the creep's), rclick (a right-click, not a spell).
-                 Our last hit is who 1 and not deny; our deny is who 1 and deny.
-  mods_inst.parquet mods.parquet's unit rows with each modifier instance separately, in creation order:
-                 ep step ent mod ix age rem st (hero_mods.Instances: ix the sidecar's instance index, age the time
-                 since creation in 0.1 s, rem the bot API's remaining duration in 0.1 s, -10 x (1 + age s) for a
-                 permanent one; Invoker's orbs keep the 3 newest).
-  labels_all.parquet every hero click of clicks.parquet with the label it resolves to as its step's only click
-                 (label_rows: type tgt px py wpx wpy lm rk tc nu seq as in steps, the cast columns as in casts), plus
-                 the inserted attacks; chosen 1 marks the steps.parquet labels, cast 1 the casts.parquet rows
-                 (docs/built-tables.md).
-  vecs.parquet   each kept cast_pos click (ty 5) of one of our VECTOR_TARGETING abilities with its vector order: the
-                 lane file's order of type 30 (DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION, same ab) sent at most
-                 VEC_PAIR_S before it. The client sends the 30 first, in the same tick or 1-2 ticks earlier; its
-                 position is the vector's second point and the 5's position its start (checked on Void Spirit's
-                 Aether Remnant: 24 of 24 casts paired, the start -> end direction pointing at the enemy hero, median
-                 error 6 deg). Columns: ep step slot ab px py vx vy wpx wpy wvx wvy; step, slot and ab as in
-                 the cast's casts row, px py its start, vx vy the second point (lane frame; w*: world). A vector cast
-                 with no 30 before it has no row (counted).
+  units.parquet      one row per unit per step: our hero, their hero (seen, or remembered as a fog row), lane creeps,
+                     the mid T1 / T2 towers and the two power-rune spots, with stats, vitals and world columns.
+  ground.parquet     one row per step: ep step mana tod alive (the ground-height rings are derived from dotatables.maps
+                     by the Track Store writer).
+  abil.parquet       each step's ability slots, ours in full, theirs only as a human sees them.
+  mods_inst.parquet  each alive modifier instance on each unit row (hero_mods.Instances); the m stream merges them.
+  orders.parquet     every raw order of our hero in the window, at its aligned step, with its source fields, the cast
+                     columns, and windup (1: a cast click on an ability already in its wind-up).
+  swings.parquet     our hero's attack swings: ep t step tgt how (0 unresolved, 1 ranged projectile, 2 melee alert).
+  clicks.parquet     every click that commands our hero, before any filter.
+  items.parquet, item_labels.parquet  our hero's inventory and item uses (item_obs).
+  kills.parquet      each lane creep death (who killed it, deny, right-click).
+  vecs.parquet       vector casts paired with their vector order (docs/vector-casts.md).
+  attacks.parquet    who attacks whom (dotaparse.attacks).
 
-A PICKUP_RUNE click on a rune at a power spot becomes an attack label on that spot's row (the attack repeat rule
-then applies to it). Every clean_labels rule runs (stophold, rep, amove, implicit, mask), applied after the pickups, wind-up repeats and attack repeats; mask adds steps.lm (1: no type,
-cell or target loss). The active rules and their counts are written to flags.
+A PICKUP_RUNE click on a rune at a power spot is stored as an attack on that spot's row (rk RK["pickup_spot"]).
 
 Usage:
     python -m dotaparse.build build OUT DIR... [--heroes Invoker,QueenOfPain,...] [--exclude FILE]
@@ -114,13 +63,11 @@ AB_ID = {n: i + 1 for i, n in enumerate(ABILITIES)}
 CAST_TYPES = (5, 6, 7, 8, 9, 20)
 NSLOT = 6
 ABIL_COLS = ("ep", "step", "who", "slot", "ab", "lvl", "ph", "cd", "mc", "ok", "ch", "hd", "ac", "tg", "au")
-CAST_COLS = ("ep", "step", "dt", "ty", "slot", "ab", "item", "tgt", "px", "py", "beh", "iid")
-# the label sources (steps.parquet rk tc nu seq, casts.parquet tc seq nu temp tpx tpy, clicks.parquet): rk is the raw
-# order type (1-40) of the click a label came from, or one of these for a label that is not the click as given
-RK = {"amove_attack": 64,    # an attack inserted at the swing an attack-move click led to (clean_labels amove)
-      "implicit_attack": 65, # an attack inserted at a swing no click asked for (clean_labels implicit)
-      "stop_hold": 66,       # a stop click stored as hold (clean_labels stophold)
-      "amove_move": 67,      # an attack-move click stored as a move (clean_labels amove)
+# orders.parquet rk: the raw order type (1-40) of the click, or one of these for a label that is not the click as given
+RK = {"amove_attack": 64,    # 64-67 are set downstream by the label cleaning (dotabc.labels.clean): an attack
+      "implicit_attack": 65, # inserted at an attack-move's swing, an attack inserted at a self-acquired swing,
+      "stop_hold": 66,       # a stop stored as hold, an attack-move stored as a move
+      "amove_move": 67,
       "move_to_point": 68,   # a move to a unit stored as a move to the unit's position
       "pickup_spot": 69,     # a rune pickup at a power spot stored as an attack on the spot's row
       "attack_rune": 70}     # an attack click on a live rune entity (kept as clicked: its target has no unit row)
@@ -184,11 +131,8 @@ def click_rows(ep: int, hero: int, clicks: list[tuple[dict, int]], start: float,
     return rows
 
 
-_NO_CAST = (-1, 0, 0, 0, -1, -9, 0, 0, 0, 0, 0)  # labels_all's cast columns of a click that is not a cast
-
-
 def cast_cols(o: dict, ab: "Abil", ours: int, them: int, item_names: dict, ids: dict) -> tuple:
-    """A cast click's casts.parquet columns: (slot, ab id, item, tgt, px, py, beh, iid, wpx, wpy, ability name).
+    """A cast click's cast columns (orders.parquet): (slot, ab id, item, tgt, px, py, beh, iid, wpx, wpy, ability name).
 
     Args:
         o: the click dict (obs.Demo.orders).
@@ -219,9 +163,8 @@ VEC_COLS = ("ep", "step", "slot", "ab", "px", "py", "vx", "vy", "wpx", "wpy", "w
 VEC_ORDER, VEC_PAIR_S = 30, 0.25  # DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION; its pairing window before the cast_pos click (s)
 
 
-# the whole-game unit columns after bdp (world frame, fog memory, vitals, rune spot records) and ground columns
+# the whole-game unit columns after bdp (world frame, fog memory, vitals, rune spot records)
 WHOLE_UCOLS = obs.WORLD_COLS + ("fog", "vh", "vmh", "vm", "vmm", "vhr", "vmr", "rst", "rty", "rsn")
-WHOLE_GCOLS = tuple(f"w{i}" for i in range(32)) + ("tod", "alive")
 LANE_SKIP = frozenset({b"lh", b"wv"})  # lane line kinds neither build nor attacks reads, so lane.load skips them
 
 
@@ -359,8 +302,8 @@ def vector_pairs(od: list[dict]) -> dict[int, dict]:
     """Pair each cast_pos click with its vector order.
 
     A cast_pos click (ty 5) pairs with the latest VEC_ORDER on the same ability (ab) at most VEC_PAIR_S before it
-    (t_click) that no earlier cast has taken. The pair is also stored on the click as "_vec", because clean_labels.clean
-    copies the dicts (so id(o) no longer matches afterwards) while the copies keep the key.
+    (t_click) that no earlier cast has taken. The pair is also stored on the click as "_vec", because downstream
+    label cleaning copies the dicts (so id(o) no longer matches afterwards) while the copies keep the key.
 
     Args:
         od: demo.orders' click dicts, before any filtering; modified in place.
@@ -656,7 +599,7 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             if g.get("build") is None:
                 raise ValueError(f"{g['id']}: no build in {d / 'manifest'} (its KV set and map pick the game values)")
             kvs, ground, spots = vocab.kv_set(g["build"]), maps.ground_file(g["build"]), maps.rune_spots(g["build"])
-            side = hero_mods.Side(items_p, kvs, isrc)  # side.inst: the alive instances of mods.parquet and mods_inst.parquet
+            side = hero_mods.Side(items_p, kvs, isrc)  # side.inst: the alive modifier instances (mods_inst.parquet)
             # the game's other readers ride on ab, keeping the yielded tuple's shape: modifiers / range, inventory,
             # orders
             ab.side, ab.isc = side, item_obs.Sidecar(items_p, isrc)
@@ -669,7 +612,7 @@ def episodes(dirs: list[Path], heroes: set[str] | None, exclude: set[int] = froz
             # attack targets computed once per game from the already-parsed lane data (shared by both POVs)
             ab.att_lane = attacks_mod.from_lane_data(data)
             ab.att_pairs, ab.att_stats = attacks_mod.attacks(ab.att_lane, vocab.game(kvs)["melee"])
-            # what clean_labels needs for each hero's swings and releases (built lazily per hero)
+            # what hero_swings needs for each hero's swings and releases (built lazily per hero)
             ab.lane_ev, ab.classes, ab.hev = data["ev"], {e: h["class"] for e, h in data["heroes"].items()}, {}
             split, fold = split_of(g["id"])
             orders = data["ev"].get("o", [])
@@ -779,38 +722,24 @@ def build(out: Path, dirs: list[Path], heroes: set[str] | None, exclude: set[int
 
 def _build_impl(out, dirs, heroes, exclude, recs, quiet, pa, pq, attacks_mod, stepdata, load_ids,
                 precheck=None, fmt: str = "parquet", rel_prefix: str = "") -> dict:
-    us_, ss, gs = stepdata.schemas()
+    us_ = stepdata.schemas()[0]
     us_ = pa.schema(list(us_) + [pa.field("act", pa.int16()), pa.field("lage", pa.uint8()), pa.field("inc", pa.uint8()),
                                  pa.field("sp", pa.uint8()), pa.field("sx", pa.int16()), pa.field("sy", pa.int16())]
                     + [pa.field(c, pa.int16()) for c in obs.STAT_COLS])
     ucols = stepdata.UNIT_COLS + obs.EXTRA_COLS + obs.STAT_COLS
-    gcols = stepdata.GROUND_COLS
     asch = pa.schema([pa.field(c, pa.int32() if c == "ep" else pa.int16()) for c in ABIL_COLS])
-    csch = pa.schema([pa.field(c, pa.float32() if c == "dt" else pa.int32() if c == "ep" else pa.int16()) for c in CAST_COLS])
     us_ = pa.schema(list(us_) + [pa.field("rngb", pa.int16()), pa.field("hlvl", pa.uint8()), pa.field("bdp", pa.uint8())])
     ids = load_ids(); mod_ids, own_only = hero_mods.vocab()
     UCOLS0 = tuple(ucols)  # the unit columns Demo.episode returns
     ucols = ucols + ("rngb", "hlvl", "bdp")  # range bonus, a hero's level, a tower's backdoor protection
-    gsch, ssch = gs, ss
     i16t, u8t = pa.int16(), pa.uint8()
     us_ = pa.schema(list(us_) + [pa.field(c, pa.uint16() if c in ("fog", "rsn") else pa.int8() if c in ("rst", "rty") else i16t) for c in WHOLE_UCOLS])
     ucols = ucols + WHOLE_UCOLS
-    gsch = pa.schema(list(gsch) + [pa.field(c, u8t if c == "alive" else i16t) for c in WHOLE_GCOLS]); gcols = gcols + WHOLE_GCOLS
-    ssch = pa.schema(list(ss) + [pa.field("wpx", i16t), pa.field("wpy", i16t)])
-    csch = pa.schema(list(csch) + [pa.field("wpx", i16t), pa.field("wpy", i16t)])
     ix = {c: ucols.index(c) for c in ucols}
     rune_row = [0] * len(ucols)
     for c, v in (("lage", obs.LAGE_MAX), ("kind", obs.RUNE), ("rty", -1)):
         rune_row[ix[c]] = v
     sec = UNTIL
-    scols = stepdata.STEP_COLS + ("wpx", "wpy", "lm")
-    ssch = pa.schema(list(ssch) + [pa.field("lm", pa.uint8())])
-    ccols = CAST_COLS + ("wpx", "wpy")
-    # the label sources
-    scols = scols + ("rk", "tc", "nu", "seq")
-    ssch = pa.schema(list(ssch) + [pa.field(c, u8t) for c in ("rk", "tc", "nu", "seq")])
-    ccols = ccols + ("tc", "seq", "nu", "temp", "tpx", "tpy")
-    csch = pa.schema(list(csch) + [pa.field(c, u8t) for c in ("tc", "seq", "nu", "temp")] + [pa.field("tpx", pa.float32()), pa.field("tpy", pa.float32())])
     ksch_ = pa.schema([pa.field("ep", pa.int32()), pa.field("step", pa.int16()), pa.field("t", pa.float32()), pa.field("tc", u8t),
                        pa.field("seq", u8t), pa.field("ty", u8t), pa.field("ab", pa.int32()), pa.field("tgt", pa.int32()),
                        pa.field("wpx", pa.float32()), pa.field("wpy", pa.float32()), pa.field("q", u8t), pa.field("nu", u8t),

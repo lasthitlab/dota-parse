@@ -57,7 +57,7 @@ The match is one-to-one, because an attack lands once. It is greedy by cost:
 cost = offset class (0 ticks: 0, +2 ticks: 1, otherwise 3) + distance / 1000 (+1 beyond the melee reach, 150 on 7.42)
 ```
 
-Both distances come from the game's KV set (dotabc `game.json` `melee`): the reach is the melee creep's attack range
+Both distances come from the game's KV set (dota-tables `game.json` `melee`): the reach is the melee creep's attack range
 plus 50 (hull slack), the radius the largest melee attack range of the heroes and the melee creep plus 50.
 
 Impacts with no melee candidate are ranged hits: their projectile gives the pair.
@@ -104,7 +104,7 @@ The numbers below are the ones written in the code's docstrings and comments.
 
 ### The match counts
 
-`attacks games` prints, and `build_pack` stores in `NAME.json` (`shards[].attacks_stats`), these counts:
+`attacks games` prints, and `build_pack` stores in `NAME.json` (`chunks[].attacks_stats`), these counts:
 
 | count | meaning |
 |---|---|
@@ -119,14 +119,14 @@ The numbers below are the ones written in the code's docstrings and comments.
 
 ## 5. Attack clicks are a different thing
 
-`attacks.parquet` records what units did. The step labels (`steps.parquet`) record what the human clicked, and two
-rules keep repeated clicks from becoming separate labels:
+`attacks.parquet` records what units did. The step labels, which dota-bc-bot makes from `orders.parquet`, record what
+the human clicked, and two rules keep repeated clicks from becoming separate labels:
 
 - **Attack repeats.** An attack click on the same target as the last kept order, itself an attack, within 0.5 s of
   that run's latest click belongs to that run and gives no label. In game a repeated attack click on the same target
   is a no-op.
 - **The `rep` rule.** It collapses a run of attack clicks on the same target to its first click when no other order
-  lies between them ([pipeline.md](pipeline.md#the-cleaning-rules-dotaparse_clean)).
+  lies between them (dota-bc-bot's `dotabc.labels.clean`).
 
 The `amove` and `implicit` cleaning rules insert attack labels at the hero's own swings. They read the swing's target
 from its release (a projectile for a ranged hero, the outgoing-damage alert for a melee hero), not from
