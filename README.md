@@ -16,6 +16,9 @@
 
 `dota-parse` converts Dota 2 replays (`.dem`) into 1v1 mid-lane  per-step Parquet tables pairing each team's fog-of-war-filtered game state with the human player's orders. A Java parser (built on [clarity](https://github.com/skadistats/clarity)) extracts raw per-game JSON-lines event streams in one pass, and a Python builder validates, aligns and writes the final Parquet tables ready for downstream analysis or training.
 
+The [MidDuel](https://huggingface.co/datasets/lasthitlab/MidDuel) dataset, used by
+[dota-bc-bot](https://github.com/lasthitlab/dota-bc-bot), was built with this parser.
+
 ## 2. The pipeline
 
 ```
