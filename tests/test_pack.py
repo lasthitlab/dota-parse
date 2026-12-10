@@ -17,11 +17,9 @@ import zstandard as zstd
 from dotaparse import pack, stepdata
 
 
-def test_view_default_and_env_override(monkeypatch) -> None:
-    monkeypatch.delenv("DOTAPARSE_VIEW", raising=False)
-    assert stepdata.get_view() == 3200
-    monkeypatch.setenv("DOTAPARSE_VIEW", "1600")
-    assert stepdata.get_view() == 1600
+def test_view_is_fixed(monkeypatch) -> None:
+    monkeypatch.setenv("DOTAPARSE_VIEW", "1600")  # no longer read
+    assert stepdata.get_view() == stepdata.VIEW == 3200
 
 
 def _store(d: Path) -> Path:

@@ -44,7 +44,7 @@ One row per unit per step. A step's rows are:
 
 - our hero;
 - their hero, while it is alive and our team sees it (or as a remembered "fog" row, below);
-- the lane creeps within 1600 of our hero: ours, and theirs when our team sees them;
+- the lane creeps within 3200 of our hero (`stepdata.VIEW`): ours, and theirs when our team sees them;
 - each team's mid tier 1 and 2 towers while alive (kind 5);
 - the two power-rune spots (kind 6), at every step that has unit rows.
 

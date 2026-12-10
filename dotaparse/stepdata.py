@@ -52,10 +52,9 @@ def i16(v: float) -> int:
     return max(-32768, min(32767, int(round(v))))
 
 
-VIEW = int(os.environ.get("DOTAPARSE_VIEW", "3200"))  # v2 default 3200 (covers mid + river runes); override via DOTAPARSE_VIEW
+VIEW = 3200  # the lane-creep observation radius around our hero (covers the mid lane and both river runes)
 
 
 def get_view() -> int:
-    """Return active creep observation radius (reads DOTAPARSE_VIEW env override dynamically)."""
-    env = os.environ.get("DOTAPARSE_VIEW")
-    return int(env) if env else VIEW
+    """The lane-creep observation radius (VIEW); the bot runtime uses the same constant."""
+    return VIEW

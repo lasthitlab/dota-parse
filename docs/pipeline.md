@@ -167,14 +167,14 @@ the melee distances of the game's KV set (its build in `LANE_DIR/manifest`). It 
 ## 8. build_pack: one pack end to end
 
 ```bash
-python scripts/build_pack.py PARSE_TAR MANIFEST OUT [--games IDS_FILE] [--name NAME] [--prefix P] [--workers N] [--view R] [--fmt parquet|track]
+python scripts/build_pack.py PARSE_TAR MANIFEST OUT [--games IDS_FILE] [--name NAME] [--prefix P] [--workers N] [--fmt parquet|track]
 ```
 
 - `NAME` defaults to the tar's name up to its first dot.
 - `--games` keeps only the listed game ids.
 - `--prefix` sets the chunks' directory prefix (default `NAME`).
-- `--workers` sets the worker processes (default the CPU count, or `$DOTAPARSE_WORKERS`); `--view` the creep
-  observation radius (default 3200); `--fmt` the output (default `parquet`).
+- `--workers` sets the worker processes (default the CPU count, or `$DOTAPARSE_WORKERS`); `--fmt` the output
+  (default `parquet`).
 
 The script unpacks the games' raw files into `OUT/wNAME/raw/` (decompressed; `OUT/wNAME` must not exist yet) and calls
 `dotaparse.pipeline.build_pack`:
@@ -216,7 +216,6 @@ of the caller's environment). The defaults are the settings the published data u
 |---|---|---|---|
 | `until` | `DOTAPARSE_UNTIL` | `360` | Seconds of game time read by datacheck and the build |
 | `chunk` | (none) | `10` | Games per built chunk |
-| `view` | `DOTAPARSE_VIEW` | `3200` | The creep observation radius around our hero |
 
 Two more variables override the shipped map data ([inputs.md](inputs.md)) for every build:
 

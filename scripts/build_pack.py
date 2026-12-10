@@ -45,7 +45,6 @@ def main() -> None:
     ap.add_argument("--games", type=Path); ap.add_argument("--name")
     ap.add_argument("--prefix", help="the pack name prefix (default NAME)")
     ap.add_argument("--workers", type=int, help="parallel worker processes (default: CPU count or $DOTAPARSE_WORKERS)")
-    ap.add_argument("--view", type=int, default=3200, help="creep observation radius (default: 3200)")
     ap.add_argument("--fmt", choices=("parquet", "track"), default="parquet", help="output shard format")
     a = ap.parse_args()
     name = a.name or a.parse_tar.name.split(".")[0]
@@ -57,7 +56,7 @@ def main() -> None:
     w = a.out / f"w{name}"
     w.mkdir(parents=True)
     nf = unpack(a.parse_tar, w / "raw", {str(g["id"]) for g in recs})
-    built = build_pack(w, a.prefix or name, recs, recipe=Recipe(view=a.view), workers=a.workers, fmt=a.fmt)
+    built = build_pack(w, a.prefix or name, recs, recipe=Recipe(), workers=a.workers, fmt=a.fmt)
     sub = "shards" if a.fmt == "track" else "out"
     subprocess.run(["tar", "-C", str(w / sub), "-cf", str(a.out / f"{name}.built.tar"), "."], check=True)
     (a.out / f"{name}.json").write_text(json.dumps(built))
